@@ -1,0 +1,155 @@
+"""Regras do Status Packed, na ordem:
+1. Data NF vazia                                                          -> Sem nota / Adidas        (no rotina_01.py)
+2. carton com 2 etiquetas, Meli/Netshoes, NF e Danfe OK, parado há mais de 1 h -> Sem Marketplace / Adidas
+3. mais de 1 h Packed sem NF (Data NF - packed) e 1 peça                 -> Impacto de nota / Adidas
+4. o resto: consulta de deliveries + a fórmula SE da planilha -> coluna Análise (Justificativa e Responsável vazios por ora)
+"""
+import pandas as pd
+from sqlalchemy import bindparam, text
+
+ORG = 'BR_5078'
+
+# ---------------------------------------------------------------- 2. cartons (a query de cartons Packed, enxuta)
+# Por carton: quantas etiquetas (documentos), se tem Danfe, se o pedido tem NF (nota) e há quantos minutos não é atualizado.
+SQL_CARTONS = text("""
+    SELECT olp.ORDER_ID, olp.OLPN_ID, olp.TRACKING_NUMBER, ord.EXT_DHL_CUST_ORD_REF,
+           (SELECT COUNT(*) FROM default_pickpack.ppk_olpn_document od
+             WHERE od.ORG_ID = :org AND od.OLPN_ID = olp.OLPN_ID) AS qty_etiqueta,
+           EXISTS (SELECT 1 FROM default_pickpack.ppk_olpn_document od
+                    WHERE od.ORG_ID = :org AND od.OLPN_ID = olp.OLPN_ID
+                      AND od.DOCUMENT_TYPE = 'ADIDAS_DANFE_LABEL_EXT') AS tem_danfe,
+           EXISTS (SELECT 1 FROM default_dcorder.dco_order_note nt
+                    WHERE nt.ORDER_PK = ord.PK AND nt.NOTE_TEXT IS NOT NULL) AS tem_nf,
+           TIMESTAMPDIFF(MINUTE, olp.UPDATED_TIMESTAMP, NOW()) AS min_parado
+    FROM default_pickpack.ppk_olpn olp
+    LEFT JOIN default_dcorder.dco_order ord ON ord.ORG_ID = olp.ORG_ID AND ord.ORDER_ID = olp.ORDER_ID
+    WHERE olp.ORG_ID = :org
+      AND olp.FACILITY_ID = :org
+      AND olp.BUSINESS_UNIT_ID = 'CID000068'
+      AND olp.STATUS >= '7000' AND olp.STATUS <= '7800'
+      AND olp.ORDER_TYPE IN ('ZECO', 'PECO', 'SAC', 'PSAC')
+      AND olp.ORDER_ID IN :orders
+""").bindparams(bindparam('orders', expanding=True))
+
+MARKETPLACE = {'VTX_ML': 'MELI', 'AM_ML_': 'MELI', 'VTX_MG': 'MAGALU', 'AM_MG_': 'MAGALU', 'VTX_NS': 'NETSHOES',
+               'AM_NS_': 'NETSHOES', 'VTX_CN': 'CENTAURO', 'AM_CN_': 'CENTAURO', 'VTX_DF': 'DAFITI', 'AM_DF_': 'DAFITI'}
+TRACKING = {'EL': 'LOGGI', 'EP': 'PATRUS', 'ET': 'TOTAL', 'EA': 'AZUL'}
+
+
+def transportadora(tracking, ref):
+    """Como o Transp da query: pelo prefixo do tracking; senão, pelo marketplace; senão REGULAR."""
+    t = TRACKING.get(str(tracking or '')[:2])
+    return t or MARKETPLACE.get(str(ref or '')[:6], 'REGULAR')
+
+
+def cartons(conn, orders):
+    if not orders:
+        return pd.DataFrame(columns=['ORDER_ID', 'qty_etiqueta', 'Transp', 'Status', 'min_parado'])
+    c = pd.read_sql(SQL_CARTONS, conn, params={'org': ORG, 'orders': list(orders)})
+    c['ORDER_ID'] = c['ORDER_ID'].astype(str)
+    c['Transp'] = [transportadora(t, r) for t, r in zip(c['TRACKING_NUMBER'], c['EXT_DHL_CUST_ORD_REF'])]
+    nf, danfe = c['tem_nf'].astype(bool), c['tem_danfe'].astype(bool)
+    c['Status'] = 'Sem NF'
+    c.loc[nf & ~danfe, 'Status'] = 'Faturado sem Danfe'
+    c.loc[nf & danfe, 'Status'] = 'OK'
+    return c
+
+
+def sem_marketplace(c):
+    """Orders com algum carton: 2 etiquetas, Meli ou Netshoes, Status OK e parado há mais de 1 h."""
+    ok = (c['qty_etiqueta'] == 2) & c['Transp'].isin(['MELI', 'NETSHOES']) & (c['Status'] == 'OK') & (c['min_parado'] > 60)
+    return set(c.loc[ok, 'ORDER_ID'])
+
+
+# ---------------------------------------------------------------- 4. deliveries (a query de deliveries, só o que a fórmula usa)
+STATUS_ORDEM = {'0000': 'Created', '0500': 'Draft', '1000': 'Released', '1500': 'Work In Progress', '2090': 'Allocated',
+                '7100': 'Packing', '7200': 'Packed', '7400': 'Staged', '7600': 'Manifested', '7800': 'Loaded',
+                '8000': 'Shipped', '8590': 'Work Completed', '9000': 'Cancelled'}
+STATUS_CARTON = {'0000': 'Initiated', '1000': 'Created', '6800': 'Picking', '7000': 'Picked', '7100': 'Packing',
+                 '7200': 'Packed', '7600': 'Manifested', '7800': 'Loaded', '7900': 'PendingShipConfirm',
+                 '8000': 'Shipped', '9000': 'Cancelled'}
+
+SQL_DELIVERIES = text("""
+    SELECT ord.ORDER_ID, ord.MINIMUM_STATUS, ord.MAXIMUM_STATUS, ord.BILLING_ACCOUNT_NUMBER, ord.SINGLE_UNIT_ORDER,
+           olpn.OLPN_ID, olpn.STATUS AS STATUS_OLPN, olpn.CURRENT_LOCATION_ID, olpn.CROSS_REFERENCE_LPN_ID
+    FROM default_dcorder.dco_order ord
+    LEFT JOIN default_pickpack.ppk_olpn olpn
+           ON olpn.ORG_ID = ord.ORG_ID AND olpn.ORDER_ID = ord.ORDER_ID AND olpn.STATUS <> '9000'
+    WHERE ord.ORG_ID = :org
+      AND ord.ORDER_ID IN :orders
+""").bindparams(bindparam('orders', expanding=True))
+
+
+def deliveries(conn, orders):
+    """Uma linha por carton, com as colunas da query de deliveries que a fórmula usa."""
+    if not orders:
+        return pd.DataFrame()
+    d = pd.read_sql(SQL_DELIVERIES, conn, params={'org': ORG, 'orders': list(orders)})
+    txt = lambda s: s.fillna('').astype(str).str.strip()  # noqa: E731
+    nf = txt(d['BILLING_ACCOUNT_NUMBER'])
+    return pd.DataFrame({
+        'Order': d['ORDER_ID'].astype(str),
+        'Status Minimo Delivery': txt(d['MINIMUM_STATUS']).map(STATUS_ORDEM).fillna(''),
+        'Status Maximo Delivery': txt(d['MAXIMUM_STATUS']).map(STATUS_ORDEM).fillna(''),
+        'Nota Fiscal': nf.where(nf != '', 'Sem NF'),
+        'Tipo de Pedido': d['SINGLE_UNIT_ORDER'].map(lambda v: 'Multi' if v == 0 else 'Single'),
+        'Status Carton': txt(d['STATUS_OLPN']).map(STATUS_CARTON).fillna(''),
+        'Carton': txt(d['OLPN_ID']),
+        'Posicao Atual': txt(d['CURRENT_LOCATION_ID']),
+        'Cross Reference': txt(d['CROSS_REFERENCE_LPN_ID']),
+    })
+
+
+def formula(l):
+    """A fórmula SE da planilha, na mesma ordem. J = Posicao Atual. O Excel compara texto sem diferenciar maiúsculas."""
+    pos = str(l.get('Posicao Atual') or '').strip().upper()
+    ini = lambda *ps: any(pos.startswith(p) for p in ps)  # noqa: E731
+    eq = lambda campo, v: str(l.get(campo) or '').strip().lower() == v.lower()  # noqa: E731
+    mn = lambda v: eq('Status Minimo Delivery', v)  # noqa: E731
+    mx = lambda v: eq('Status Maximo Delivery', v)  # noqa: E731
+    carton = lambda v: eq('Status Carton', v)  # noqa: E731
+    sem_nf = eq('Nota Fiscal', 'Sem NF')
+    regras = [
+        (ini('HSP'), 'Shortage-Inventario'),
+        (ini('PDDIVE'), 'Tratativa Adidas'),
+        (ini('PDPPAG'), 'Agendamento'),
+        (ini('PP-AGE'), 'Agendamento'),
+        (ini('PDMRKT'), 'Aguardando MKTP'),
+        (ini('PD-MEL'), 'PD Meli Expedição'),
+        (ini('PDAGNF'), "PD's de NF -Putwall"),
+        (ini('GP'), "Em Gaylord's de Expedição"),
+        (eq('Tipo de Pedido', 'Multi') and carton('Picked') and pos == '' and str(l.get('Cross Reference') or '').strip() != '',
+         'Retirado-Falta dar pack'),
+        (mn('Released') and mx('Released') and carton('Created'), 'Shortage-Inventario'),
+        (ini('SAC'), 'PD de SAC Expedição'),
+        (ini('PC'), 'Impressoras PutWall'),
+        (ini('PB'), 'Impressoras PutWall'),
+        (ini('PW') and carton('Picking'), 'Cub´s PutWall Pendente de consolidação'),
+        (ini('PW') and carton('Picked') and sem_nf, 'Cub´s PutWall Picked Sem NF'),
+        (ini('PW') and carton('Picked'), 'Cub´s PutWall Picked Com NF'),
+        (ini('PDAGRA'), 'Pedido cancelado'),
+        (ini('PDCANC'), 'Pedido cancelado'),
+        (mn('Packed') and mx('Packed') and not sem_nf and eq('Tipo de Pedido', 'Single'), 'Induzir Na PaPer Pro'),
+        (mn('Packed') and not sem_nf, 'Packed - Sem local (Com NF)'),
+        (mn('Packed') and sem_nf, 'Sem nota-Adidas'),
+        (mn('Allocated') or mn('Packing'), 'Validar-Tote/Tarefa'),
+        (mn('Loaded'), 'Pedido Finalizado'),
+        (mn('Created'), 'Gerar-Planejamento'),
+        (mn('Released') and not mx('Released'), 'Shortage-Inventario'),
+        (mn('Cancelled'), 'Pedido cancelado'),
+        (mn('Shipped'), 'Pedido Entregue'),
+        (mn('Released') and mx('Released'), 'Gerar-Planejamento'),
+        (mn('Pedido de cancelamento'), 'Pedido cancelado'),
+    ]
+    for cond, rotulo in regras:
+        if cond:
+            return rotulo
+    return '-'
+
+
+def analise_por_order(d):
+    """A fórmula em cada carton; a order fica com os resultados distintos dos cartons, juntos por ' / '."""
+    if d.empty:
+        return {}
+    d = d.assign(Analise=[formula(r) for r in d.to_dict('records')])
+    return d.groupby('Order')['Analise'].apply(lambda s: ' / '.join(dict.fromkeys(s))).to_dict()

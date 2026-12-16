@@ -1,0 +1,13 @@
+# segredos e acesso ao banco
+.env
+*.pem
+*.key
+# dados (planilhas com pedidos) e gerados
+*.xlsx
+*.xls
+*.csv
+*.zip
+# ambiente Python
+.venv/
+__pycache__/
+*.pyc
