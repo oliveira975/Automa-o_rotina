@@ -102,7 +102,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 ## Telas
 
 - **Tabela Ecom:** todos os pedidos com as colunas calculadas. Filtros na barra lateral, por qualquer coluna, e os
-  números de linhas, pedidos sem justificativa e Packed.
+  números de linhas, pedidos sem justificativa e Packed. O botão **Baixar Excel** gera uma planilha sem a coluna do
+  índice, com três abas: **B2C** (a tabela da tela, com os filtros), **ECOM PERSONA** e **B2B** (como estão na planilha
+  de entrada).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças.
 
 ## Estrutura do projeto

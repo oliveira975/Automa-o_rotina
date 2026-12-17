@@ -1,3 +1,4 @@
+import io
 import os
 import pandas as pd
 import streamlit as st
@@ -11,7 +12,11 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  #
 
 st.set_page_config(page_title="Rotina V330", layout="wide", initial_sidebar_state="collapsed")
 
-df = pd.read_excel("04.12.V330atual.xlsx",engine='openpyxl', sheet_name='B2C')
+abas = pd.read_excel("04.12.V330atual.xlsx", engine='openpyxl', sheet_name=['B2C', 'B2B'])
+df = abas['B2C']
+# vão para o Excel baixado como estão na planilha (sem as colunas vazias "Unnamed")
+B2B = abas['B2B'].loc[:, ~abas['B2B'].columns.astype(str).str.startswith('Unnamed')]
+ECOM_PERSONA = df[df['SLA'].astype(str).str.strip().str.upper() == 'ECOM PERSONA'].copy()
 
 print(df)
 print(df.columns.tolist())
@@ -214,7 +219,20 @@ def pagina_tabela():
     c2.metric("Sem justificativa", int(filtrado["Justificativa"].isna().sum()))
     c3.metric("Packed", int((filtrado["Status"] == "Packed").sum()))
 
-    st.dataframe(filtrado, width="stretch", height=800)
+    st.download_button("Baixar Excel (B2C, ECOM PERSONA e B2B)", excel(filtrado),
+                       file_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx", type="primary",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.dataframe(filtrado, width="stretch", height=800, hide_index=True)
+
+
+def excel(b2c):
+    """Planilha com 3 abas, sem a coluna do índice: B2C (a tabela da tela, com os filtros) e ECOM PERSONA e B2B
+    como estão na planilha de entrada."""
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, aba in (("B2C", b2c), ("ECOM PERSONA", ECOM_PERSONA), ("B2B", B2B)):
+            aba.to_excel(w, sheet_name=nome, index=False)
+    return buf.getvalue()
 
 
 # ---------------- Página 2: agrupamentos
