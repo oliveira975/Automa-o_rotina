@@ -80,6 +80,34 @@ SQL_DELIVERIES = text("""
 """).bindparams(bindparam('orders', expanding=True))
 
 
+# A Criteria da última atividade de cada carton (activity tracking dos últimos dias). Limite de 1 min.
+SQL_CRITERIA = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ CONTAINER_ID, CRITERIA_ID, ACTIVITY_DATE_TIME
+    FROM default_task.tsk_activity_tracking
+    WHERE ORG_ID = :org
+      AND CONTAINER_ID IN :cartons
+      AND ACTIVITY_DATE_TIME >= :desde
+""").bindparams(bindparam('cartons', expanding=True))
+
+
+def com_criteria(conn, d, dias=7):
+    """Põe em cada carton a coluna Criteria (a da atividade mais recente dele; vazia se não tem)."""
+    d = d.copy()
+    d['Criteria'] = ''
+    cartons = sorted({c for c in d.get('Carton', pd.Series(dtype=str)) if c})
+    if not cartons:
+        return d
+    desde = (pd.Timestamp.now('UTC').tz_localize(None) - pd.Timedelta(days=dias)).to_pydatetime().replace(microsecond=0)
+    partes = [pd.read_sql(SQL_CRITERIA, conn, params={'org': ORG, 'cartons': cartons[i:i + 900], 'desde': desde})
+              for i in range(0, len(cartons), 900)]
+    a = pd.concat(partes, ignore_index=True)
+    if a.empty:
+        return d
+    ultima = a.sort_values('ACTIVITY_DATE_TIME').groupby('CONTAINER_ID')['CRITERIA_ID'].last()
+    d['Criteria'] = d['Carton'].map(ultima).fillna('').astype(str).str.strip()
+    return d
+
+
 def deliveries(conn, orders):
     """Uma linha por carton, com as colunas da query de deliveries que a fórmula usa."""
     if not orders:
@@ -124,6 +152,8 @@ def formula(l):
         (ini('SAC'), 'PD de SAC Expedição'),
         (ini('PC'), 'Impressoras PutWall'),
         (ini('PB'), 'Impressoras PutWall'),
+        # a última atividade do carton foi na impressora de etiqueta B2C (pode não ter posição PC/PB)
+        (str(l.get('Criteria') or '').strip().upper() == 'B2C_LABEL', 'Impressoras PutWall'),
         (ini('PW') and carton('Picking'), 'Cub´s PutWall Pendente de consolidação'),
         (ini('PW') and carton('Picked') and sem_nf, 'Cub´s PutWall Picked Sem NF'),
         (ini('PW') and carton('Picked'), 'Cub´s PutWall Picked Com NF'),

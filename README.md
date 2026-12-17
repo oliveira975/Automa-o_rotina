@@ -88,8 +88,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
    NF e Danfe OK e **parado há mais de 1 hora**. Os dados vêm dos cartons no banco (status 7000 a 7800).
 3. **Impacto de nota (Adidas):** o pedido ficou **mais de 1 hora Packed sem NF** (`Data NF − packed > 1 h`) e tem **1 peça**.
 4. **O resto:** vai para a coluna **Análise** a fórmula SE da planilha, aplicada à consulta de deliveries (posição atual,
-   status mínimo e máximo, NF, status do carton). Por exemplo: `GP*` → *Em Gaylord's de Expedição*, `PC*`/`PB*` →
-   *Impressoras PutWall*, `PDMRKT` → *Aguardando MKTP*. Justificativa e Responsável ficam vazios por enquanto. Quando os
+   status mínimo e máximo, NF, status do carton e a Criteria da última atividade do carton nos últimos 7 dias). Por
+   exemplo: `GP*` → *Em Gaylord's de Expedição*, `PC*`/`PB*` ou Criteria `B2C_LABEL` → *Impressoras PutWall*,
+   `PDMRKT` → *Aguardando MKTP*. Se o activity tracking não responder, a tela avisa e a regra B2C_LABEL não roda. Justificativa e Responsável ficam vazios por enquanto. Quando os
    cartons do pedido dão resultados diferentes, eles aparecem juntos, separados por " / ".
 
 **Outras colunas calculadas**

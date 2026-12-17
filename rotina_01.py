@@ -136,8 +136,13 @@ def consulta_cartons(orders):
 
 @st.cache_data(ttl=600)
 def consulta_deliveries(orders):
+    """(deliveries com a Criteria de cada carton, erro do activity tracking ou None)."""
     with engine().connect() as conn:
-        return packed.deliveries(conn, orders)
+        d = packed.deliveries(conn, orders)
+        try:
+            return packed.com_criteria(conn, d), None
+        except Exception as e:  # noqa: BLE001
+            return d, str(e)   # segue sem a regra B2C_LABEL
 
 
 def packed_vazio():
@@ -161,7 +166,8 @@ if TEM_DATA_NF and 'packed' in df.columns:
 # 4. o resto: a consulta de deliveries + a fórmula SE da planilha vão para a coluna "Análise".
 #    Justificativa e Responsável ficam vazios por enquanto (falta definir o responsável de cada resultado).
 pendentes = tuple(sorted(df.loc[packed_vazio(), 'Order'].unique()))
-analise = packed.analise_por_order(consulta_deliveries(pendentes))
+deliv, ERRO_CRITERIA = consulta_deliveries(pendentes)
+analise = packed.analise_por_order(deliv)
 resto = packed_vazio()
 df['Análise'] = None
 df.loc[resto, 'Análise'] = df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco')
@@ -187,6 +193,8 @@ def limpar_filtros():
 def pagina_tabela():
     if not TEM_DATA_NF:
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
+    if ERRO_CRITERIA:
+        st.warning(f'Activity tracking não respondeu: a regra B2C_LABEL (Impressoras PutWall) não foi aplicada. {ERRO_CRITERIA}')
     with st.sidebar:
         st.header("Filtros")
         candidatas = [c for c in df.columns if df[c].nunique() <= 200]
