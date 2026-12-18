@@ -6,7 +6,7 @@ Dados inventados (sorteio com semente fixa), só para exercitar a automação:
   default_dcorder.dco_order_note       -> nota fiscal da ordem (regra Sem Marketplace)
   default_pickpack.ppk_olpn            -> cartons das ordens Packed (posição, status, tracking)
   default_pickpack.ppk_olpn_document   -> etiquetas e Danfe de cada carton
-  default_task.tsk_activity_tracking   -> última Criteria de cada carton (B2C_LABEL)
+  default_task.tsk_activity_tracking   -> última Criteria de cada carton (B2C_LABEL) e de cada order
   default_workrelease.wr_allocation    -> alocações do Work Allocation; o texto do status (Ready for CM)
                                           vem de wr_allocation_status
 
@@ -117,8 +117,10 @@ for o in ordens.loc[ordens["Status"].isin(["Packed", "Packing"]), "Order"]:
             docs.append((ORG, olpn, t))
         if rnd.random() < 0.7:
             for _ in range(rnd.randint(1, 3)):
-                atividades.append((ORG, olpn, rnd.choice(["B2C_LABEL", "PACK_STATION", "PUTWALL", "SORTER"]),
+                atividades.append((ORG, o, olpn, rnd.choice(["B2C_LABEL", "PACK_STATION", "PUTWALL", "SORTER"]),
                                    min_atras(10, 60 * 24 * 10)))   # algumas com mais de 7 dias: ficam de fora
+    if rnd.random() < 0.3:   # atividade só da order, sem carton (ex.: liberação da onda)
+        atividades.append((ORG, o, None, rnd.choice(["WAVE_RELEASE", "ORDER_PLANNING"]), min_atras(5, 60 * 24 * 3)))
 
 DDL = [
     "CREATE DATABASE IF NOT EXISTS default_pickpack",
@@ -152,8 +154,8 @@ DDL = [
         DOC_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), OLPN_ID VARCHAR(30), DOCUMENT_TYPE VARCHAR(40),
         KEY (OLPN_ID))""",
     """CREATE TABLE default_task.tsk_activity_tracking (
-        ACTIVITY_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), CONTAINER_ID VARCHAR(30),
-        CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID))""",
+        ACTIVITY_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), CONTAINER_ID VARCHAR(30),
+        CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID), KEY (ORDER_ID))""",
 ]
 INSERTS = [
     ("default_workrelease.wr_allocation (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, STATUS_ID)", alocacoes),
@@ -164,7 +166,7 @@ INSERTS = [
     ("default_pickpack.ppk_olpn (ORG_ID, FACILITY_ID, BUSINESS_UNIT_ID, OLPN_ID, ORDER_ID, ORDER_TYPE, STATUS,"
      " TRACKING_NUMBER, UPDATED_TIMESTAMP, CURRENT_LOCATION_ID, CROSS_REFERENCE_LPN_ID)", olpns),
     ("default_pickpack.ppk_olpn_document (ORG_ID, OLPN_ID, DOCUMENT_TYPE)", docs),
-    ("default_task.tsk_activity_tracking (ORG_ID, CONTAINER_ID, CRITERIA_ID, ACTIVITY_DATE_TIME)", atividades),
+    ("default_task.tsk_activity_tracking (ORG_ID, ORDER_ID, CONTAINER_ID, CRITERIA_ID, ACTIVITY_DATE_TIME)", atividades),
 ]
 
 with eng.begin() as c:

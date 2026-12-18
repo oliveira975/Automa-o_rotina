@@ -112,6 +112,8 @@ O nome do status *Ready for CM* fica na constante `WA_STATUS_RFCM` do `rotina_01
 - **Cliente:** Meli, Magalu, Netshoes, Centauro e Dafiti pela referência do pedido; senão Ecom Regular, Ecom Persona,
   SAC ou SAC Persona pelo tipo da order.
 - **Type:** a tarefa aberta mais recente dos pedidos Allocated (PICK/PACK ou PACK).
+- **Criteria Order:** nos Packed que vão para a Análise, a Criteria da última atividade da order no activity tracking
+  (últimos 7 dias, pelo `ORDER_ID`). Fica vazia se a order não tem atividade.
 
 ## Telas
 

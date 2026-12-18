@@ -174,13 +174,13 @@ def consulta_cartons(orders):
 
 @st.cache_data(ttl=600)
 def consulta_deliveries(orders):
-    """(deliveries com a Criteria de cada carton, erro do activity tracking ou None)."""
+    """(deliveries com a Criteria de cada carton, {Order: Criteria da order}, erro do activity tracking ou None)."""
     with engine().connect() as conn:
         d = packed.deliveries(conn, orders)
         try:
-            return packed.com_criteria(conn, d), None
+            return packed.com_criteria(conn, d), packed.criteria_por_order(conn, orders), None
         except Exception as e:  # noqa: BLE001
-            return d, str(e)   # segue sem a regra B2C_LABEL
+            return d, {}, str(e)   # segue sem a regra B2C_LABEL e sem a Criteria da order
 
 
 def packed_vazio():
@@ -204,12 +204,15 @@ if TEM_DATA_NF and 'packed' in df.columns:
 # 4. o resto: a consulta de deliveries + a fórmula SE da planilha vão para a coluna "Análise".
 #    Justificativa e Responsável ficam vazios por enquanto (falta definir o responsável de cada resultado).
 pendentes = tuple(sorted(df.loc[packed_vazio(), 'Order'].unique()))
-deliv, ERRO_CRITERIA = consulta_deliveries(pendentes)
+deliv, criteria_order, ERRO_CRITERIA = consulta_deliveries(pendentes)
 analise = packed.analise_por_order(deliv)
 resto = packed_vazio()
 df['Análise'] = None
 df.loc[resto, 'Análise'] = df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco')
-print(df[df['Status'] == 'Packed'][['Order', 'Peças', 'Justificativa', 'Responsavel', 'Análise']])
+# Criteria da última atividade da order no activity tracking (últimos 7 dias); vazia se não tem
+df['Criteria Order'] = None
+df.loc[resto, 'Criteria Order'] = df.loc[resto, 'Order'].map(criteria_order)
+print(df[df['Status'] == 'Packed'][['Order', 'Peças', 'Justificativa', 'Responsavel', 'Análise', 'Criteria Order']])
 
 
 

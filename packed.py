@@ -108,6 +108,31 @@ def com_criteria(conn, d, dias=7):
     return d
 
 
+SQL_CRITERIA_ORDER = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ ORDER_ID, CRITERIA_ID, ACTIVITY_DATE_TIME
+    FROM default_task.tsk_activity_tracking
+    WHERE ORG_ID = :org
+      AND ORDER_ID IN :orders
+      AND ACTIVITY_DATE_TIME >= :desde
+      AND CRITERIA_ID IS NOT NULL AND TRIM(CRITERIA_ID) <> ''
+""").bindparams(bindparam('orders', expanding=True))
+
+
+def criteria_por_order(conn, orders, dias=7):
+    """{Order: Criteria da atividade mais recente da order nos últimos dias}. Order sem atividade fica de fora."""
+    orders = sorted({str(o) for o in orders if o})
+    if not orders:
+        return {}
+    desde = (pd.Timestamp.now('UTC').tz_localize(None) - pd.Timedelta(days=dias)).to_pydatetime().replace(microsecond=0)
+    partes = [pd.read_sql(SQL_CRITERIA_ORDER, conn, params={'org': ORG, 'orders': orders[i:i + 900], 'desde': desde})
+              for i in range(0, len(orders), 900)]
+    a = pd.concat(partes, ignore_index=True)
+    if a.empty:
+        return {}
+    a['ORDER_ID'] = a['ORDER_ID'].astype(str)
+    return a.sort_values('ACTIVITY_DATE_TIME').groupby('ORDER_ID')['CRITERIA_ID'].last().astype(str).str.strip().to_dict()
+
+
 def deliveries(conn, orders):
     """Uma linha por carton, com as colunas da query de deliveries que a fórmula usa."""
     if not orders:
