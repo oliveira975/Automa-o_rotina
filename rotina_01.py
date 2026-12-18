@@ -12,8 +12,41 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  #
 
 st.set_page_config(page_title="Rotina V330", layout="wide", initial_sidebar_state="collapsed")
 
-export = pd.read_excel("Base Justificativa peças.xlsx", engine='openpyxl', sheet_name='Export')
-export = export.loc[:, ~export.columns.astype(str).str.startswith('Unnamed')]
+PLANILHA_PADRAO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Base Justificativa peças.xlsx")
+COLUNAS_OBRIGATORIAS = ['Order', 'SLA', 'Status', 'Detalhe_Analise', 'Justificativa', 'Responsavel', 'Peças']
+
+
+@st.cache_data(show_spinner="Lendo a planilha...")
+def ler_planilha(conteudo):
+    """Aba Export da planilha (bytes do arquivo), sem as colunas vazias "Unnamed"."""
+    e = pd.read_excel(io.BytesIO(conteudo), engine='openpyxl', sheet_name='Export')
+    return e.loc[:, ~e.columns.astype(str).str.startswith('Unnamed')]
+
+
+# planilha de entrada: a enviada pelo upload; sem upload, a da pasta do projeto (se existir)
+enviada = st.file_uploader("Planilha de entrada (.xlsx, aba Export)", type=["xlsx"], key="planilha")
+if enviada is not None:
+    conteudo, origem = enviada.getvalue(), enviada.name
+elif os.path.exists(PLANILHA_PADRAO):
+    with open(PLANILHA_PADRAO, "rb") as f:
+        conteudo, origem = f.read(), f"{os.path.basename(PLANILHA_PADRAO)} (da pasta do projeto)"
+else:
+    st.info("Envie a planilha para começar.")
+    st.stop()
+
+try:
+    export = ler_planilha(conteudo)
+except ValueError as e:   # o openpyxl/pandas dá ValueError quando falta a aba
+    st.error(f'Não consegui ler a aba "Export" de {origem}: {e}')
+    st.stop()
+except Exception as e:  # noqa: BLE001
+    st.error(f"Não consegui abrir {origem} como planilha do Excel: {e}")
+    st.stop()
+faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in export.columns]
+if faltando:
+    st.error(f"A aba Export de {origem} não tem as colunas: {', '.join(faltando)}")
+    st.stop()
+st.caption(f"Planilha: **{origem}** · {len(export)} linhas")
 # a aba Export traz tudo junto: separa pelo SLA em
 #   B2C          = ECOM PURE / ECOM PP / SAC (é o que a rotina trabalha)
 #   ECOM PERSONA = ECOM PERSONA (vazia, só com o cabeçalho, se a planilha não tiver nenhuma)
