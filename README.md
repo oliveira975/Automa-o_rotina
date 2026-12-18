@@ -46,8 +46,10 @@ O certificado da Azure (`azure-mysql-ca.pem`) fica na pasta do projeto e também
 
 ## Planilha de entrada
 
-O app lê `Base Justificativa peças.xlsx`, aba **Export**. Para usar a planilha do dia, salve-a com esse nome na pasta do
-projeto. A aba Export traz tudo junto e o app separa pela coluna `SLA`:
+Envie a planilha do dia no campo **Planilha de entrada**, no topo do app. O nome do arquivo não importa: o app lê a aba
+**Export** e confere se ela tem as colunas usadas (abaixo); se faltar a aba ou alguma coluna, a tela diz o quê. Sem
+upload, o app usa `Base Justificativa peças.xlsx` da pasta do projeto, se existir. A aba Export traz tudo junto e o app
+separa pela coluna `SLA`:
 
 | Aba | SLA |
 |---|---|
