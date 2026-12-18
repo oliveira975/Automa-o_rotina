@@ -1,6 +1,6 @@
 # Rotina V330 · justificativas do B2C
 
-App em [Streamlit](https://streamlit.io) que lê a planilha V330 (aba **B2C**) e preenche **Justificativa** e
+App em [Streamlit](https://streamlit.io) que lê a planilha V330 (aba **Export**, pedidos do B2C) e preenche **Justificativa** e
 **Responsável** dos pedidos fora do prazo. Ele cruza a planilha com o banco do Manhattan (MySQL) e aplica as regras da
 rotina diária. Depois mostra a tabela com filtros e os agrupamentos por SLA, cliente e tipo.
 
@@ -39,19 +39,28 @@ Copie o `.env.example` para `.env` e preencha. O `.env` **nunca** vai para o git
 | `DB_USER`, `DB_PASS` | Usuário e senha do MySQL do Manhattan. Use um usuário só com `SELECT`. |
 | `DB_HOST` | Endereço do servidor MySQL (obrigatório). |
 | `DB_PORT` | Porta (padrão 3306). |
+| `DB_SSL_CA` | Certificado SSL. Sem a variável, usa `azure-mysql-ca.pem`; vazia (`DB_SSL_CA=`), conecta sem SSL (banco local de teste). |
+| `STATUS_RFCM` | Nome do status *Ready for CM* no Work Allocation (padrão `Ready for CM`). Mude só se o nome mudar no WMS. |
 
 O certificado da Azure (`azure-mysql-ca.pem`) fica na pasta do projeto e também não vai para o git.
 
 ## Planilha de entrada
 
-O app lê `04.12.V330atual.xlsx`, aba **B2C**. Para usar a planilha do dia, salve-a com esse nome na pasta do projeto.
+O app lê `Base Justificativa peças.xlsx`, aba **Export**. Para usar a planilha do dia, salve-a com esse nome na pasta do
+projeto. A aba Export traz tudo junto e o app separa pela coluna `SLA`:
+
+| Aba | SLA |
+|---|---|
+| **B2C** | ECOM PURE, ECOM PP e SAC: é o que a rotina trabalha. |
+| **ECOM PERSONA** | ECOM PERSONA. Se não houver nenhuma, a aba sai vazia (só o cabeçalho). |
+| **B2B** | Todo o resto. |
 
 Colunas usadas:
 
 | Coluna | Uso |
 |---|---|
 | `Order` | Número do pedido (delivery). |
-| `SLA` | Só entram **ECOM PURE**, **ECOM PP** e **SAC**. |
+| `SLA` | Separa B2C, ECOM PERSONA e B2B (acima). |
 | `Status` | Status do pedido (Allocated, Packed, Loaded, Shipped...). |
 | `packed`, `Data NF` | Horário do packed e da NF, para as regras do Packed. Sem `Data NF`, as regras do Packed que dependem dela não rodam e a tela avisa. |
 | `Detalhe_Analise` | Cancelamento e Divergência Pedido têm justificativa própria. |
@@ -77,9 +86,13 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Loaded | | Impacto de nota | Adidas |
 | Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | DHL |
 | Allocated | Tarefa aberta mais recente é PACK | Atraso Operacional - Putwall | DHL |
+| Allocated | Ainda sem justificativa e alocação no Work Allocation (`default_workrelease.wr_allocation`) em *Ready for CM* | Atraso operacional - RFCM | DHL |
 | Cancelled | | Pedido de Cancelamento | Adidas |
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |
+
+O nome do status *Ready for CM* fica na constante `WA_STATUS_RFCM` do `rotina_01.py` ou na variável `STATUS_RFCM` do
+`.env`. Se o Work Allocation não responder, a tela avisa e a regra RFCM não roda.
 
 **3. Packed, nesta sequência**
 
@@ -113,9 +126,25 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 ```
 rotina_01.py      o app: lê a planilha, aplica as regras e monta as telas
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
+banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```
+
+## Banco de teste
+
+Para testar sem acesso ao banco do Manhattan, suba um MySQL local no Docker e popule com `banco_teste.py`. Ele cria as
+tabelas que o app consulta, com as ordens da planilha e status inventados (semente fixa: sempre os mesmos dados).
+
+```powershell
+docker run -d --name rotina-v330-mysql-teste -p 127.0.0.1:3307:3306 -e MYSQL_ROOT_PASSWORD=teste `
+  -e MYSQL_USER=teste -e MYSQL_PASSWORD=teste mysql:8.0 --default-authentication-plugin=mysql_native_password
+.venv\Scripts\python.exe banco_teste.py
+$env:DB_USER='teste'; $env:DB_PASS='teste'; $env:DB_HOST='127.0.0.1'; $env:DB_PORT='3307'; $env:DB_SSL_CA=''
+.venv\Scripts\streamlit.exe run rotina_01.py
+```
+
+As variáveis do terminal têm prioridade sobre o `.env`, que fica intacto. Para remover: `docker rm -f rotina-v330-mysql-teste`.
 
 ## Segurança
 
