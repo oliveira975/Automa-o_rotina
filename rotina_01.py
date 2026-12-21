@@ -408,6 +408,17 @@ def na_planilha(orders):
     return pd.DataFrame({'Order': [str(o) for o in orders]}).merge(p, on='Order', how='left')
 
 
+@st.cache_data(ttl=600, show_spinner="Montando o Excel...")
+def excel_consulta(chave, orders, planilha, _tabelas):
+    """O Excel da consulta, montado uma vez por consulta (chave + orders + planilha carregada) e guardado: mexer na
+    tela não refaz. _tabelas não entra na chave do cache (o sublinhado avisa o Streamlit)."""
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, d in _tabelas.items():
+            d.to_excel(w, sheet_name=nome[:31], index=False)
+    return buf.getvalue()
+
+
 def bloco_consulta(chave):
     titulo, explicacao, _ = CONSULTAS[chave]
     st.caption(explicacao)
@@ -441,11 +452,7 @@ def bloco_consulta(chave):
         return
     lotes = len(consultas.em_lotes(orders))
     st.caption(f"{len(orders)} order(s) consultada(s)" + (f", em {lotes} lotes de até {consultas.TAMANHO_LOTE}." if lotes > 1 else "."))
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        for nome, d in tabelas.items():
-            d.to_excel(w, sheet_name=nome[:31], index=False)
-    st.download_button(f"Baixar Excel ({titulo})", buf.getvalue(), key=f"xls_{chave}",
+    st.download_button(f"Baixar Excel ({titulo})", excel_consulta(chave, orders, origem, tabelas), key=f"xls_{chave}",
                        file_name=f"{titulo.replace(' ', '_')}_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     for nome, d in tabelas.items():
