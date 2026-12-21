@@ -23,11 +23,48 @@ PASTA_SQL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
 ARQ_B2B = "consulta_b2b_deliveries.sql"
 ARQ_B2C = "consulta_b2c_linha_tempo.sql"
 ARQ_RASTREIO = "rastreio_order.sql"
-MAX_ORDERS = 1000
+MAX_ORDERS = 20000     # por consulta (protege o banco)
+TAMANHO_LOTE = 500     # orders por ida ao banco; as listas maiores vão em lotes e os resultados são juntados
 
 def ler_orders(texto):
     """Orders coladas (uma por linha, ou separadas por vírgula, espaço, ponto e vírgula), sem repetir, na ordem."""
     return list(dict.fromkeys(re.findall(r"[A-Za-z0-9_\-]+", texto or "")))
+
+
+def orders_do_arquivo(nome, conteudo):
+    """Orders de um arquivo enviado: Excel/CSV pela coluna Order (ou a primeira coluna); TXT como texto colado."""
+    import io
+    nome = (nome or "").lower()
+    if nome.endswith((".xlsx", ".xls", ".csv")):
+        d = (pd.read_csv(io.BytesIO(conteudo), dtype=str, sep=None, engine="python") if nome.endswith(".csv")
+             else pd.read_excel(io.BytesIO(conteudo), dtype=str))
+        col = next((c for c in d.columns if str(c).strip().lower() in ("order", "orders", "delivery", "order_id")),
+                   d.columns[0])
+        return ler_orders("\n".join(d[col].dropna().astype(str).str.replace(r"\.0$", "", regex=True)))
+    return ler_orders(conteudo.decode("utf-8", errors="ignore"))
+
+
+def em_lotes(orders, tamanho=TAMANHO_LOTE):
+    """[orders[0:500], orders[500:1000], ...]"""
+    orders = list(orders)
+    return [tuple(orders[i:i + tamanho]) for i in range(0, len(orders), tamanho)]
+
+
+def juntar(resultados):
+    """Junta os resultados dos lotes ({"tabelas", "erros"} de cada um) num só: as tabelas de mesmo nome são
+    empilhadas; os erros ganham o número do lote quando há mais de um."""
+    tabelas, erros = {}, {}
+    varios = len(resultados) > 1
+    for n, r in enumerate(resultados, 1):
+        for nome, d in r["tabelas"].items():
+            tabelas.setdefault(nome, []).append(d)
+        for nome, e in r["erros"].items():
+            erros[f"{nome} (lote {n})" if varios else nome] = e
+    juntas = {}
+    for nome, ds in tabelas.items():
+        cheios = [d for d in ds if not d.empty]
+        juntas[nome] = pd.concat(cheios, ignore_index=True) if cheios else ds[0]
+    return {"tabelas": juntas, "erros": erros}
 
 
 def comandos(arquivo):

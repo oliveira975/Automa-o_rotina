@@ -146,8 +146,10 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
 - **Consultar orders:** quatro abas, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula
-  ou espaço; até 1000), o seu botão **Consultar** e o seu **Baixar Excel**. Tudo só leitura; consulta que falhar vira
-  aviso e as outras partes seguem.
+  ou espaço) **ou um arquivo** (Excel/CSV pela coluna *Order*, ou a primeira coluna; ou TXT), o seu botão
+  **Consultar** e o seu **Baixar Excel**. Até 20.000 orders: acima de 500, o app consulta **em lotes de 500** (barra
+  de andamento) e junta os resultados numa tabela só; cada lote fica em cache por 10 min, então repetir a consulta não
+  vai ao banco de novo. Tudo só leitura; lote ou consulta que falhar vira aviso e o resto segue.
   - **Consulta B2B:** `sql/consulta_b2b_deliveries.sql` (Consulta1), uma linha por carton, com o **IF do B2B**
     (`packed.formula_b2b`) em cada carton, e um resumo por order.
   - **Consulta B2C:** `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), uma linha por order, com o **IF do B2C**

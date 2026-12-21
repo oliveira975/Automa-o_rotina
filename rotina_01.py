@@ -1,5 +1,6 @@
 import io
 import os
+from contextlib import nullcontext
 import pandas as pd
 import streamlit as st
 from sqlalchemy import create_engine
@@ -373,10 +374,29 @@ CONSULTAS = {
 }
 
 
-@st.cache_data(ttl=600, show_spinner="Consultando o banco...")
+@st.cache_data(ttl=600, show_spinner=False)
+def roda_lote(chave, lote):
+    """Um lote de orders (até consultas.TAMANHO_LOTE) numa consulta. Fica em cache: repetir não vai ao banco."""
+    try:
+        with engine().connect() as conn:
+            return CONSULTAS[chave][2](conn, list(lote))
+    except Exception as e:  # noqa: BLE001
+        return {"tabelas": {}, "erros": {"Conexão com o banco": str(e)}}
+
+
 def roda_consulta(chave, orders):
-    with engine().connect() as conn:
-        return CONSULTAS[chave][2](conn, list(orders))
+    """Roda a consulta em lotes e junta os resultados, com uma barra de andamento quando há mais de um lote."""
+    lotes = consultas.em_lotes(orders)
+    barra = st.progress(0.0, text=f"Lote 1 de {len(lotes)}...") if len(lotes) > 1 else None
+    resultados = []
+    for n, lote in enumerate(lotes, 1):
+        with st.spinner("Consultando o banco...") if barra is None else nullcontext():
+            resultados.append(roda_lote(chave, lote))
+        if barra is not None:
+            barra.progress(n / len(lotes), text=f"Lote {n} de {len(lotes)} ({min(n * len(lote), len(orders))} orders)")
+    if barra is not None:
+        barra.empty()
+    return consultas.juntar(resultados)
 
 
 def na_planilha(orders):
@@ -391,21 +411,26 @@ def na_planilha(orders):
 def bloco_consulta(chave):
     titulo, explicacao, _ = CONSULTAS[chave]
     st.caption(explicacao)
-    texto = st.text_area(f"Orders para {titulo}", height=120, key=f"txt_{chave}",
+    c1, c2 = st.columns([3, 2])
+    texto = c1.text_area(f"Orders para {titulo}", height=120, key=f"txt_{chave}",
                          placeholder="Uma por linha, ou separadas por vírgula ou espaço")
+    arquivo = c2.file_uploader("ou envie um arquivo (Excel/CSV pela coluna Order, ou TXT)",
+                               type=["xlsx", "xls", "csv", "txt"], key=f"arq_{chave}")
     if st.button(f"Consultar {titulo}", type="primary", key=f"btn_{chave}"):
-        st.session_state[f"orders_{chave}"] = tuple(consultas.ler_orders(texto))
+        lista = consultas.ler_orders(texto)
+        if arquivo is not None:
+            try:
+                lista += consultas.orders_do_arquivo(arquivo.name, arquivo.getvalue())
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Não consegui ler as orders de {arquivo.name}: {e}")
+        st.session_state[f"orders_{chave}"] = tuple(dict.fromkeys(lista))
     orders = st.session_state.get(f"orders_{chave}")
     if not orders:
         return
     if len(orders) > consultas.MAX_ORDERS:
         st.error(f"São {len(orders)} orders; o limite é {consultas.MAX_ORDERS} por consulta.")
         return
-    try:
-        r = roda_consulta(chave, orders)
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Não consegui conectar no banco: {e}")
-        return
+    r = roda_consulta(chave, orders)
     for nome, erro in r["erros"].items():
         st.warning(f"{nome} não respondeu: {erro}")
     tabelas = dict(r["tabelas"])
@@ -414,7 +439,8 @@ def bloco_consulta(chave):
                                                                         on="Order", how="left")
     if not tabelas:
         return
-    st.caption(f"{len(orders)} order(s) consultada(s).")
+    lotes = len(consultas.em_lotes(orders))
+    st.caption(f"{len(orders)} order(s) consultada(s)" + (f", em {lotes} lotes de até {consultas.TAMANHO_LOTE}." if lotes > 1 else "."))
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         for nome, d in tabelas.items():
