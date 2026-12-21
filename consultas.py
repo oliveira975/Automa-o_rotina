@@ -90,11 +90,71 @@ def resumo(orders, cartons):
     return r
 
 
+def dados_regras(conn, orders, erros):
+    """As consultas que as justificativas usam, para as orders coladas. Devolve (por order, detalhes).
+    Cada consulta que falhar vira uma mensagem em erros e as outras seguem."""
+    orders = [str(o) for o in orders]
+    por_order = pd.DataFrame({"Order": orders})
+    det = {"tarefas": pd.DataFrame(), "alocacoes": pd.DataFrame(), "cartons": pd.DataFrame()}
+
+    def tenta(chave, f):
+        try:
+            return f()
+        except Exception as e:  # noqa: BLE001
+            erros[chave] = str(e)
+            return None
+
+    # tarefas PICK/PACK e PACK em aberto: a mais recente decide Picking / Packing putwall (auditoria no B2B)
+    t = tenta("tarefas", lambda: packed.tarefas_abertas(conn, orders))
+    if t is not None and not t.empty:
+        t = t.assign(Order=t["ORDER_ID"].astype(str).where(t["ORDER_ID"].astype(str).isin(orders),
+                                                            t["ORIGINAL_ORDER_ID"].astype(str)))
+        det["tarefas"] = t.sort_values(["Order", "CREATED_TIMESTAMP"], ascending=[True, False])
+        ult = det["tarefas"].drop_duplicates("Order").set_index("Order")
+        por_order["Tarefa aberta (mais recente)"] = por_order["Order"].map(ult["TYPE_ID"])
+        por_order["Tarefas abertas"] = por_order["Order"].map(t.groupby("Order").size()).fillna(0).astype(int)
+
+    # alocações (Work Allocation e inventário), com o texto do status: é onde aparece o Ready for CM
+    a = tenta("alocacoes", lambda: packed.alocacoes(conn, orders))
+    if a is not None and not a.empty:
+        det["alocacoes"] = a
+        txt = a.assign(x=a["Descricao"].fillna(a["Status"].astype(str)))
+        for tabela, col in (("Work Allocation (wr_allocation)", "Alocação WR"), ("Inventário (dci_allocation)", "Alocação inventário")):
+            g = txt[txt["Tabela"] == tabela].groupby("Order")["x"].apply(lambda s: " / ".join(dict.fromkeys(s)))
+            por_order[col] = por_order["Order"].map(g)
+
+    c = tenta("cliente", lambda: packed.clientes(conn, orders))
+    if c is not None and not c.empty:
+        por_order["Cliente (app)"] = por_order["Order"].map(c.assign(Order=c["Order"].astype(str)).set_index("Order")["Cliente"])
+
+    # cartons Ecom de 7000 a 7800: etiquetas, Danfe, NF e minutos parado (regra Sem Marketplace)
+    k = tenta("cartons", lambda: packed.cartons(conn, orders))
+    if k is not None and not k.empty:
+        det["cartons"] = k.assign(**{"Sem Marketplace": k["ORDER_ID"].isin(packed.sem_marketplace(k))})
+        por_order["Sem Marketplace"] = por_order["Order"].isin(packed.sem_marketplace(k)).map({True: "Sim", False: "Não"})
+
+    sh = tenta("shortage", lambda: packed.shortage_olpn(conn, orders))
+    if sh is not None:
+        por_order["Shortage OLPN"] = por_order["Order"].map(sh).fillna("Sem shortage no carton")
+
+    pn = tenta("picked_nf", lambda: packed.picked_nf(conn, orders))
+    if pn is not None and not pn.empty:
+        pn = pn.set_index("Order")
+        for col in pn.columns:
+            por_order[col] = por_order["Order"].map(pn[col])
+
+    co = tenta("criteria_order", lambda: packed.criteria_por_order(conn, orders))
+    if co is not None:
+        por_order["Criteria Order (7 dias)"] = por_order["Order"].map(co)
+    return por_order, det
+
+
 def consultar(conn, orders):
     """Roda as três consultas e os IFs. Cada consulta que falhar vira uma mensagem em 'erros' e as outras seguem.
-    Devolve {'resumo', 'b2b', 'b2c', 'rastreio', 'atividades', 'erros'}."""
+    Devolve {'resumo', 'regras', 'detalhes', 'b2b', 'b2c', 'rastreio', 'atividades', 'erros'}."""
     out = {"b2b": pd.DataFrame(), "b2c": pd.DataFrame(), "rastreio": pd.DataFrame(),
            "atividades": pd.DataFrame(), "erros": {}}
+    out["regras"], out["detalhes"] = dados_regras(conn, orders, out["erros"])
     for chave, arquivo in (("b2b", ARQ_B2B), ("b2c", ARQ_B2C), ("rastreio", ARQ_RASTREIO)):
         try:
             res = rodar(conn, arquivo, orders)

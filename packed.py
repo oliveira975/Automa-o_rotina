@@ -9,6 +9,49 @@ from sqlalchemy import bindparam, text
 
 ORG = 'BR_5078'
 
+# ---------------------------------------------------------------- tarefas abertas e cliente (regras do Allocated e coluna Cliente)
+# tarefas PICK/PACK e PACK em aberto (1000) das ordens, pela ORDER_ID ou ORIGINAL_ORDER_ID
+SQL_TAREFAS = text("""
+        SELECT ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, CREATED_TIMESTAMP
+        FROM default_pickpack.tsk_task_detail
+        WHERE (ORDER_ID IN :orders OR ORIGINAL_ORDER_ID IN :orders)
+          AND TYPE_ID IN ('PICK/PACK', 'PACK')
+          AND STATUS = '1000'
+    """).bindparams(bindparam('orders', expanding=True))
+
+# cliente da ordem (mesma regra do CASE `Cliente` da query de deliveries, só a parte de Ecom)
+SQL_CLIENTE = text("""
+        SELECT ORDER_ID AS `Order`,
+            CASE
+                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_ML', 'AM_ML_') THEN 'Meli'
+                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_MG', 'AM_MG_') THEN 'Magalu'
+                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_NS', 'AM_NS_') THEN 'Netshoes'
+                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_CN', 'AM_CN_') THEN 'Centauro'
+                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_DF', 'AM_DF_') THEN 'Dafiti'
+                WHEN ORDER_TYPE = 'ZECO' THEN 'Ecom Regular'
+                WHEN ORDER_TYPE = 'PECO' THEN 'Ecom Persona'
+                WHEN ORDER_TYPE = 'SAC'  THEN 'SAC'
+                WHEN ORDER_TYPE = 'PSAC' THEN 'SAC Persona'
+                ELSE ORDER_TYPE
+            END AS Cliente
+        FROM default_dcorder.dco_order
+        WHERE ORG_ID = :org
+          AND ORDER_ID IN :orders
+    """).bindparams(bindparam('orders', expanding=True))
+
+
+def tarefas_abertas(conn, orders):
+    if not orders:
+        return pd.DataFrame(columns=['ORDER_ID', 'ORIGINAL_ORDER_ID', 'TYPE_ID', 'CREATED_TIMESTAMP'])
+    return pd.read_sql(SQL_TAREFAS, conn, params={'orders': list(orders)})
+
+
+def clientes(conn, orders):
+    if not orders:
+        return pd.DataFrame(columns=['Order', 'Cliente'])
+    return pd.read_sql(SQL_CLIENTE, conn, params={'org': ORG, 'orders': list(orders)})
+
+
 # ---------------------------------------------------------------- 2. cartons (a query de cartons Packed, enxuta)
 # Por carton: quantas etiquetas (documentos), se tem Danfe, se o pedido tem NF (nota) e há quantos minutos não é atualizado.
 SQL_CARTONS = text("""
@@ -334,3 +377,36 @@ def shortage_olpn(conn, orders):
         resultado[order] = (SHORTAGE_INVENTARIO if SHORTAGE_INVENTARIO in r
                             else SHORTAGE_TOTAL if r == {SHORTAGE_TOTAL} else SHORTAGE_PARCIAL)
     return resultado
+
+
+# ---------------------------------------------------------------- 7. alocações da order (só para consulta; ex.: Ready for CM)
+# status das alocações nas duas tabelas de alocação, com o texto do status. Não entra em regra nenhuma.
+SQL_ALOCACOES = text("""
+    SELECT 'Work Allocation (wr_allocation)' AS Tabela, a.ORDER_ID, a.ORIGINAL_ORDER_ID, a.STATUS_ID AS Status,
+           s.DESCRIPTION AS Descricao, COUNT(*) AS Linhas, MAX(a.UPDATED_TIMESTAMP) AS Atualizada
+    FROM default_workrelease.wr_allocation a
+    LEFT JOIN (SELECT ALLOCATION_STATUS_ID, MIN(DESCRIPTION) AS DESCRIPTION
+                 FROM default_workrelease.wr_allocation_status GROUP BY ALLOCATION_STATUS_ID) s
+           ON s.ALLOCATION_STATUS_ID = a.STATUS_ID
+    WHERE a.ORG_ID = :org AND (a.ORDER_ID IN :orders OR a.ORIGINAL_ORDER_ID IN :orders)
+    GROUP BY 1, 2, 3, 4, 5
+    UNION ALL
+    SELECT 'Inventário (dci_allocation)', a.ORDER_ID, a.ORIGINAL_ORDER_ID, a.STATUS, s.DESCRIPTION, COUNT(*),
+           MAX(a.UPDATED_TIMESTAMP)
+    FROM default_dcinventory.dci_allocation a
+    LEFT JOIN (SELECT STATUS, MIN(DESCRIPTION) AS DESCRIPTION
+                 FROM default_dcinventory.dci_allocation_status GROUP BY STATUS) s
+           ON s.STATUS = a.STATUS
+    WHERE a.ORG_ID = :org AND (a.ORDER_ID IN :orders OR a.ORIGINAL_ORDER_ID IN :orders)
+    GROUP BY 1, 2, 3, 4, 5
+""").bindparams(bindparam('orders', expanding=True))
+
+
+def alocacoes(conn, orders):
+    """Uma linha por order, tabela e status de alocação, com a descrição do status e quantas linhas."""
+    orders = sorted({str(o) for o in orders if o})
+    if not orders:
+        return pd.DataFrame(columns=['Order', 'Tabela', 'Status', 'Descricao', 'Linhas', 'Atualizada'])
+    a = pd.read_sql(SQL_ALOCACOES, conn, params={'org': ORG, 'orders': orders})
+    a['Order'] = a['ORDER_ID'].astype(str).where(a['ORDER_ID'].astype(str).isin(orders), a['ORIGINAL_ORDER_ID'].astype(str))
+    return a[['Order', 'Tabela', 'Status', 'Descricao', 'Linhas', 'Atualizada', 'ORDER_ID']]

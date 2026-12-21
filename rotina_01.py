@@ -2,7 +2,7 @@ import io
 import os
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine, text, bindparam
+from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 
@@ -75,46 +75,17 @@ def engine():
         pool_pre_ping=True,
     )
 
-# consulta pick/pack e pack (task detail em aberto) das ordens Allocated
+# tarefas PICK/PACK e PACK em aberto das ordens Allocated e cliente da ordem (consultas no packed.py)
 @st.cache_data(ttl=600)
 def consulta_pick_pack(orders):
-    if not orders:
-        return pd.DataFrame(columns=['ORDER_ID', 'ORIGINAL_ORDER_ID', 'TYPE_ID', 'CREATED_TIMESTAMP'])
-    sql = text("""
-        SELECT ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, CREATED_TIMESTAMP
-        FROM default_pickpack.tsk_task_detail
-        WHERE (ORDER_ID IN :orders OR ORIGINAL_ORDER_ID IN :orders)
-          AND TYPE_ID IN ('PICK/PACK', 'PACK')
-          AND STATUS = '1000'
-    """).bindparams(bindparam("orders", expanding=True))
     with engine().connect() as conn:
-        return pd.read_sql(sql, conn, params={"orders": orders})
+        return packed.tarefas_abertas(conn, orders)
 
-# cliente da ordem (mesma regra do CASE `Cliente` da query de deliveries, só a parte de Ecom)
+
 @st.cache_data(ttl=600)
 def consulta_cliente(orders):
-    if not orders:
-        return pd.DataFrame(columns=['Order', 'Cliente'])
-    sql = text("""
-        SELECT ORDER_ID AS `Order`,
-            CASE
-                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_ML', 'AM_ML_') THEN 'Meli'
-                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_MG', 'AM_MG_') THEN 'Magalu'
-                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_NS', 'AM_NS_') THEN 'Netshoes'
-                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_CN', 'AM_CN_') THEN 'Centauro'
-                WHEN LEFT(EXT_DHL_CUST_ORD_REF, 6) IN ('VTX_DF', 'AM_DF_') THEN 'Dafiti'
-                WHEN ORDER_TYPE = 'ZECO' THEN 'Ecom Regular'
-                WHEN ORDER_TYPE = 'PECO' THEN 'Ecom Persona'
-                WHEN ORDER_TYPE = 'SAC'  THEN 'SAC'
-                WHEN ORDER_TYPE = 'PSAC' THEN 'SAC Persona'
-                ELSE ORDER_TYPE
-            END AS Cliente
-        FROM default_dcorder.dco_order
-        WHERE ORG_ID = 'BR_5078'
-          AND ORDER_ID IN :orders
-    """).bindparams(bindparam("orders", expanding=True))
     with engine().connect() as conn:
-        return pd.read_sql(sql, conn, params={"orders": orders})
+        return packed.clientes(conn, orders)
 
 @st.cache_data(ttl=600)
 def consulta_cartons(orders):
@@ -395,13 +366,27 @@ def consulta_orders(orders):
 
 # ---------------------------------------------------------------- Página: consultar orders
 NOMES_CONSULTA = {"b2b": "Consulta B2B", "b2c": "Consulta B2C", "rastreio": "Rastreio",
-                  "criteria": "Criteria do activity tracking (B2C_LABEL)"}
+                  "criteria": "Criteria do activity tracking (B2C_LABEL)", "tarefas": "Tarefas PICK/PACK e PACK",
+                  "alocacoes": "Alocações (Work Allocation / inventário)", "cliente": "Cliente",
+                  "cartons": "Cartons (Sem Marketplace)", "shortage": "Shortage no carton",
+                  "picked_nf": "Tempo picked → NF", "criteria_order": "Criteria da order"}
+
+
+def na_planilha(orders):
+    """Aba, Status, Justificativa e Responsável que a rotina deu para cada order na planilha carregada."""
+    linhas = [t.assign(Aba=nome)[['Order', 'Aba', 'Status', 'Justificativa', 'Responsavel']]
+              for nome, t in ABAS.items() if not t.empty]
+    p = pd.concat(linhas, ignore_index=True).drop_duplicates('Order') if linhas else pd.DataFrame(columns=['Order'])
+    p = p.rename(columns={'Status': 'Status planilha', 'Responsavel': 'Responsável'})
+    return pd.DataFrame({'Order': [str(o) for o in orders]}).merge(p, on='Order', how='left')
 
 
 def pagina_consulta():
     st.subheader("Consultar orders")
     st.caption("Cole as orders (uma por linha, ou separadas por vírgula ou espaço). Roda a Consulta B2B (por carton), "
-               "a Consulta B2C (linha do tempo) e o Rastreio, e aplica o IF do B2C nas orders Ecom e o do B2B nas outras.")
+               "a Consulta B2C (linha do tempo), o Rastreio e as consultas das justificativas (tarefas PICK/PACK e "
+               "PACK, alocações / RFCM, Sem Marketplace, shortage no carton, picked → NF), e aplica o IF do B2C nas "
+               "orders Ecom e o do B2B nas outras. Só leitura.")
     texto = st.text_area("Orders", height=150, key="consulta_texto", label_visibility="collapsed",
                          placeholder="356927537\n356552968")
     if st.button("Consultar", type="primary"):
@@ -427,7 +412,11 @@ def pagina_consulta():
     c3.metric("B2C", int((res.get("Grupo") == "B2C").sum()) if "Grupo" in res else 0)
     c4.metric("B2B", int((res.get("Grupo") == "B2B").sum()) if "Grupo" in res else 0)
 
-    abas = {"Resumo": res, "Consulta B2B (cartons)": r["b2b"], "Consulta B2C (linha do tempo)": r["b2c"],
+    regras = na_planilha(orders).merge(r["regras"], on="Order", how="left")
+    det = r["detalhes"]
+    abas = {"Resumo": res, "Dados das justificativas": regras, "Tarefas abertas": det["tarefas"],
+            "Alocações (RFCM)": det["alocacoes"], "Cartons (Sem Marketplace)": det["cartons"],
+            "Consulta B2B (cartons)": r["b2b"], "Consulta B2C (linha do tempo)": r["b2c"],
             "Rastreio": r["rastreio"], "Activity tracking": r["atividades"]}
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:

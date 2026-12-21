@@ -151,6 +151,11 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
     usa o IF do B2C nas orders Ecom (SLA Ecom Partner Program, Ecom Persona ou Ecom Regular) e o IF do B2B nas
     outras; as colunas *Análise IF B2C* e *Análise IF B2B* mostram o resultado dos dois. Order que o banco não tem
     sai como *Não achado no banco*.
+  - **Dados das justificativas:** uma linha por order com o que a planilha diz (aba, status, justificativa e
+    responsável que a rotina deu) e o que o banco tem nas consultas das regras: tarefa aberta mais recente
+    (PICK/PACK ou PACK), alocações no Work Allocation e no inventário (onde aparece o *Ready for CM*), cliente,
+    Sem Marketplace, Shortage OLPN, Data Picked / Data NF / tempo picked → NF e Criteria da order.
+  - **Tarefas abertas**, **Alocações (RFCM)** e **Cartons (Sem Marketplace)**: o detalhe dessas consultas.
   - **Consulta B2B (cartons):** `sql/consulta_b2b_deliveries.sql`, uma linha por carton, com os dois IFs.
   - **Consulta B2C (linha do tempo):** `sql/consulta_b2c_linha_tempo.sql`, uma linha por order.
   - **Rastreio** e **Activity tracking:** os dois resultados de `sql/rastreio_order.sql`.
