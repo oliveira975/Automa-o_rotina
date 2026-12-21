@@ -23,6 +23,7 @@ PASTA_SQL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
 ARQ_B2B = "consulta_b2b_deliveries.sql"
 ARQ_B2C = "consulta_b2c_linha_tempo.sql"
 ARQ_RASTREIO = "rastreio_order.sql"
+ARQ_CLIENTE = "cliente_order.sql"
 MAX_ORDERS = 30000     # por consulta (protege o banco)
 TAMANHO_LOTE = 500     # orders por ida ao banco; as listas maiores vão em lotes e os resultados são juntados
 
@@ -224,6 +225,25 @@ def consulta_rastreio(conn, orders):
     if len(res) > 1:
         tabelas["Activity tracking"] = res[1]
     return {"tabelas": tabelas, "erros": {}}
+
+
+def consulta_cliente(conn, orders):
+    """Cliente, SLA e Canal de cada order (regras da Consulta B2B), com os campos de onde saem; resumo por cliente."""
+    try:
+        res = rodar(conn, ARQ_CLIENTE, orders)
+    except Exception as e:  # noqa: BLE001
+        return {"tabelas": {}, "erros": {"Cliente": str(e)}}
+    c = res[0] if res else pd.DataFrame()
+    por_order = base_orders(orders)
+    if not c.empty:
+        por_order = por_order.merge(c.assign(Order=c["Order"].astype(str)), on="Order", how="left")
+    for col in ("Cliente", "SLA"):
+        if col not in por_order:
+            por_order[col] = None
+    por_order["Cliente"] = por_order["Cliente"].fillna("Não achado no banco")
+    resumo = (por_order.assign(SLA=por_order["SLA"].fillna("")).groupby(["Cliente", "SLA"]).size()
+              .rename("Orders").reset_index().sort_values("Orders", ascending=False, ignore_index=True))
+    return {"tabelas": {"Cliente por order": por_order, "Orders por cliente": resumo}, "erros": {}}
 
 
 def consulta_justificativas(conn, orders):

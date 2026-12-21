@@ -145,7 +145,7 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
-- **Consultar orders:** quatro abas, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula
+- **Consultar orders:** cinco abas, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula
   ou espaço) **ou um arquivo** (Excel/CSV pela coluna *Order*, ou a primeira coluna; ou TXT), o seu botão
   **Consultar** e o seu **Baixar Excel**. Até 30.000 orders: acima de 500, o app consulta **em lotes de 500** (barra
   de andamento) e junta os resultados numa tabela só; cada lote fica em cache por 10 min, então repetir a consulta não
@@ -154,6 +154,9 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
     (`packed.formula_b2b`) em cada carton, e um resumo por order.
   - **Consulta B2C:** `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), uma linha por order, com o **IF do B2C**
     (`packed.formula`) calculado nos cartons das deliveries, como nas justificativas (com a Criteria B2C_LABEL).
+  - **Cliente:** `sql/cliente_order.sql`, uma linha por order com **Cliente**, SLA e Canal (as mesmas regras da
+    Consulta B2B, que cobrem B2C e B2B) e os campos de onde saem (tipo da order, referência, nome do destino, bill
+    to, UF, cidade, ship via, franquia); e o quadro *Orders por cliente*.
   - **Rastreio:** `sql/rastreio_order.sql`, as etapas desde a liberação e o passo a passo do activity tracking.
   - **Dados das justificativas:** o que a planilha diz da order (aba, status, justificativa, responsável) e o que o
     banco tem nas consultas das regras: tarefa aberta mais recente (PICK/PACK ou PACK), alocações no Work
@@ -170,6 +173,7 @@ banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaix
 consultas.py      a aba Consultar orders: roda os arquivos da pasta sql/ para as orders coladas e aplica os dois IFs
 sql/consulta_b2b_deliveries.sql  Consulta B2B (Consulta1), uma linha por carton
 sql/consulta_b2c_linha_tempo.sql Consulta B2C, a linha do tempo da order
+sql/cliente_order.sql            Cliente, SLA e Canal de cada order
 sql/rastreio_order.sql  consulta para rodar no cliente SQL: a linha do tempo da order desde a liberação (onda,
                   tarefas, picking, carton, NF, staged, loaded, shipped, ship confirm), as horas entre as etapas, a
                   última etapa e há quanto tempo está parada; embaixo, o passo a passo do activity tracking

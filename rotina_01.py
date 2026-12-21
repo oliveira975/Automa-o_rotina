@@ -366,6 +366,8 @@ CONSULTAS = {
             consultas.consulta_b2b),
     "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
                             "B2C calculado nos cartons das deliveries.", consultas.consulta_b2c),
+    "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
+                           "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consultas.consulta_cliente),
     "rastreio": ("Rastreio", "As etapas desde a liberação, as horas paradas e o passo a passo do activity tracking "
                              "(sql/rastreio_order.sql).", consultas.consulta_rastreio),
     "justificativas": ("Dados das justificativas", "O que a planilha diz da order e o que o banco tem nas consultas "
