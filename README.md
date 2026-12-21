@@ -64,6 +64,9 @@ No **B2B** mudam:
   *Validar PIN*; mínimo Released e máximo diferente → *Shortage*; Cancelled → *Pedido Cancelado*; mínimo e máximo
   Released → *Gerar*; sem NF → *Sem Nota*; o resto → *Pedido Finalizado*. Com PIN = destino em AM, AP, RR, RO ou AC
   (`DESTINATION_ADDRESS_STATE` da order, como na query de deliveries).
+- Nos Packed do B2B entram as colunas **Data Picked** (fim da última tarefa PICK/PACK concluída), **Data NF Banco**
+  (`NF_ISSUE_DATE` das notas da order original) e **Tempo Picked → NF** (sem sinal, como na query da linha do tempo).
+  Se a consulta falhar, a tela avisa e as colunas ficam vazias.
 
 Colunas usadas:
 
@@ -136,6 +139,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 rotina_01.py      o app: lê a planilha, aplica as regras e monta as telas
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
+sql/rastreio_order.sql  consulta para rodar no cliente SQL: a linha do tempo da order desde a liberação (onda,
+                  tarefas, picking, carton, NF, staged, loaded, shipped, ship confirm), as horas entre as etapas, a
+                  última etapa e há quanto tempo está parada; embaixo, o passo a passo do activity tracking
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```

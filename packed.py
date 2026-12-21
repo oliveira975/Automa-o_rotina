@@ -205,6 +205,53 @@ def formula(l):
     return '-'
 
 
+# ---------------------------------------------------------------- 5. tempo picked -> NF (B2B)
+# Data Picked = fim da última tarefa PICK/PACK concluída (8000), em horário de Brasília (-3 h);
+# Data NF = NF_ISSUE_DATE das notas CO da order original. Igual à query da linha do tempo da order.
+SQL_PICKED_NF = text("""
+    SELECT ord.ORDER_ID,
+           (SELECT DATE_SUB(MAX(t.ACTUAL_END_TIME), INTERVAL 3 HOUR)
+              FROM default_pickpack.tsk_task_detail t
+             WHERE t.ORG_ID = :org AND t.FACILITY_ID = :org AND t.TYPE_ID = 'PICK/PACK' AND t.STATUS = '8000'
+               AND t.ORDER_ID = ord.ORDER_ID) AS DATA_PICKED,
+           (SELECT MAX(STR_TO_DATE(SUBSTR(n.NOTE_TEXT, 15, 19), '%Y-%m-%dT%H:%i:%s'))
+              FROM default_dcorder.dco_original_order oord
+              JOIN default_dcorder.dco_original_order_notes n
+                ON n.ORIGINAL_ORDER_PK = oord.PK AND n.ORG_ID = oord.ORG_ID AND n.FACILITY_ID = oord.FACILITY_ID
+               AND n.NOTE_TYPE_ID = 'CO' AND n.NOTE_TEXT LIKE 'NF_ISSUE_DATE=%'
+             WHERE oord.ORIGINAL_ORDER_ID = ord.ORDER_ID AND oord.ORG_ID = ord.ORG_ID
+               AND oord.FACILITY_ID = ord.FACILITY_ID) AS DATA_NF
+    FROM default_dcorder.dco_order ord
+    WHERE ord.ORG_ID = :org
+      AND ord.ORDER_ID IN :orders
+""").bindparams(bindparam('orders', expanding=True))
+
+
+def texto_tempo(segundos):
+    """12345 s -> '0 dias 3 horas 25 minutos' (como o tempo_picked_nf da query)."""
+    if pd.isna(segundos):
+        return None
+    s = int(segundos)
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return (f"{d} {'dia' if d == 1 else 'dias'} {h} {'hora' if h == 1 else 'horas'} "
+            f"{m} {'minuto' if m == 1 else 'minutos'}")
+
+
+def picked_nf(conn, orders):
+    """Por order: Data Picked, Data NF (do banco) e o tempo entre os dois (sem sinal, como na query)."""
+    cols = ['Order', 'Data Picked', 'Data NF Banco', 'Tempo Picked → NF']
+    if not orders:
+        return pd.DataFrame(columns=cols)
+    d = pd.read_sql(SQL_PICKED_NF, conn, params={'org': ORG, 'orders': list(orders)})
+    picked, nf = pd.to_datetime(d['DATA_PICKED']), pd.to_datetime(d['DATA_NF'])
+    return pd.DataFrame({
+        'Order': d['ORDER_ID'].astype(str),
+        'Data Picked': picked,
+        'Data NF Banco': nf,
+        'Tempo Picked → NF': (nf - picked).abs().dt.total_seconds().map(texto_tempo),
+    })[cols]
+
+
 def formula_b2b(l):
     """A fórmula SE do B2B, na mesma ordem. Só olha a order (status mínimo/máximo, PIN e NF), não o carton."""
     eq = lambda campo, v: str(l.get(campo) or '').strip().lower() == v.lower()  # noqa: E731

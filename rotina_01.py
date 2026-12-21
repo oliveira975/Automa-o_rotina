@@ -132,14 +132,24 @@ def consulta_deliveries(orders):
             return d, {}, str(e)   # segue sem a regra B2C_LABEL e sem a Criteria da order
 
 
+@st.cache_data(ttl=600)
+def consulta_picked_nf(orders):
+    """(Data Picked / Data NF Banco / Tempo Picked → NF por order, erro ou None)."""
+    try:
+        with engine().connect() as conn:
+            return packed.picked_nf(conn, orders), None
+    except Exception as e:  # noqa: BLE001
+        return packed.picked_nf(None, ()), f"Tempo picked → NF: {e}"
+
+
 PACK_PUTWALL = 'Atraso operacional - Packing putwall'      # B2C e ECOM PERSONA
 PACK_AUDITORIA = 'Atraso operacional - Packing auditoria'  # B2B
 
 
-def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula):
+def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False):
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
-    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula).
-    Devolve (tabela, erro do activity tracking ou None)."""
+    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula; com_picked_nf traz o tempo picked -> NF).
+    Devolve (tabela, erro do activity tracking ou do picked -> NF, ou None)."""
     df = df.copy()
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
 
@@ -221,13 +231,23 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula):
     # Criteria da última atividade da order no activity tracking (últimos 7 dias); vazia se não tem
     df['Criteria Order'] = None
     df.loc[resto, 'Criteria Order'] = df.loc[resto, 'Order'].map(criteria_order)
+
+    # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
+    if com_picked_nf:
+        eh_packed = df['Status'] == 'Packed'
+        pnf, erro_pnf = consulta_picked_nf(tuple(sorted(df.loc[eh_packed, 'Order'].unique())))
+        pnf = pnf.set_index('Order')
+        for col in pnf.columns:
+            df[col] = None
+            df.loc[eh_packed, col] = df.loc[eh_packed, 'Order'].map(pnf[col])
+        erro_criteria = erro_criteria or erro_pnf
     return df, erro_criteria
 
 
 TEM_DATA_NF = 'Data NF' in export.columns
 df, ERRO_CRITERIA = aplicar_regras(df)
 ECOM_PERSONA, ERRO_CRITERIA_PERSONA = aplicar_regras(ECOM_PERSONA)
-B2B, ERRO_CRITERIA_B2B = aplicar_regras(B2B, PACK_AUDITORIA, packed.formula_b2b)
+B2B, ERRO_CRITERIA_B2B = aplicar_regras(B2B, PACK_AUDITORIA, packed.formula_b2b, com_picked_nf=True)
 ERRO_CRITERIA = ERRO_CRITERIA or ERRO_CRITERIA_PERSONA or ERRO_CRITERIA_B2B
 
 
@@ -256,7 +276,8 @@ def tabela(chave):
     if not TEM_DATA_NF:
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
     if ERRO_CRITERIA:
-        st.warning(f'Activity tracking não respondeu: a regra B2C_LABEL (Impressoras PutWall) não foi aplicada. {ERRO_CRITERIA}')
+        st.warning(f'Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL ou '
+                   f'tempo picked → NF). {ERRO_CRITERIA}')
     with st.sidebar:
         st.header("Filtros")
         candidatas = [c for c in dados.columns if dados[c].nunique() <= 200]

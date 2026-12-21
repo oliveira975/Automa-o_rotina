@@ -79,6 +79,22 @@ for o, sla, status, pecas in ordens[["Order", "SLA", "Status", "Peças"]].itertu
     if tem_nf:
         notas.append((pk, f"NF {nf}"))
 
+# ---------------------------------------------------------------- picked e NF da order original (tempo picked -> NF, B2B)
+# Packed: tarefa PICK/PACK concluída (8000, ACTUAL_END_TIME em UTC) e, em ~85%, nota NF_ISSUE_DATE de 10 min a 2 dias depois
+packed_set = set(ordens.loc[ordens["Status"] == "Packed", "Order"])
+originais, notas_originais, concluidas = [], [], []
+for d in dco:
+    if d[1] != ORG or d[2] not in packed_set:
+        continue
+    fim = pd.Timestamp(min_atras(600, 60 * 24 * 4))   # horário de Brasília
+    concluidas.append((d[2], None, "PICK/PACK", "8000", (fim - pd.Timedelta(hours=1)).to_pydatetime(),
+                       ORG, ORG, (fim + pd.Timedelta(hours=3)).to_pydatetime()))
+    originais.append((d[0], d[2], ORG, ORG))
+    notas_originais.append((d[0], ORG, ORG, "CO", f"NF_NUMBER ={d[7] or ''}"))
+    if rnd.random() < 0.85:
+        nf_em = fim + pd.Timedelta(minutes=rnd.randint(10, 60 * 48))
+        notas_originais.append((d[0], ORG, ORG, "CO", f"NF_ISSUE_DATE={nf_em:%Y-%m-%dT%H:%M:%S}"))
+
 # ---------------------------------------------------------------- ppk_olpn (+ documentos, activity tracking)
 # cartons das ordens Packed/Packing, com posições que caem em cada ramo da fórmula SE
 POSICOES = ["HSP-01", "PDDIVE01", "PDPPAG01", "PP-AGE01", "PDMRKT01", "PD-MEL01", "PDAGNF01", "GP-0101", "SAC-01",
@@ -114,15 +130,23 @@ DDL = [
     "CREATE DATABASE IF NOT EXISTS default_dcorder",
     "CREATE DATABASE IF NOT EXISTS default_task",
     "DROP TABLE IF EXISTS default_pickpack.tsk_task_detail, default_pickpack.ppk_olpn, default_pickpack.ppk_olpn_document,"
-    " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking",
+    " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking,"
+    " default_dcorder.dco_original_order, default_dcorder.dco_original_order_notes",
     """CREATE TABLE default_pickpack.tsk_task_detail (
         TASK_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
-        TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, KEY (ORDER_ID), KEY (ORIGINAL_ORDER_ID))""",
+        TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, ORG_ID VARCHAR(20) DEFAULT 'BR_5078',
+        FACILITY_ID VARCHAR(20) DEFAULT 'BR_5078', ACTUAL_END_TIME DATETIME, KEY (ORDER_ID), KEY (ORIGINAL_ORDER_ID))""",
+    """CREATE TABLE default_dcorder.dco_original_order (
+        PK BIGINT PRIMARY KEY, ORIGINAL_ORDER_ID VARCHAR(50), ORG_ID VARCHAR(20), FACILITY_ID VARCHAR(20),
+        KEY (ORIGINAL_ORDER_ID))""",
+    """CREATE TABLE default_dcorder.dco_original_order_notes (
+        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORIGINAL_ORDER_PK BIGINT, ORG_ID VARCHAR(20), FACILITY_ID VARCHAR(20),
+        NOTE_TYPE_ID VARCHAR(10), NOTE_TEXT VARCHAR(200), KEY (ORIGINAL_ORDER_PK))""",
     """CREATE TABLE default_dcorder.dco_order (
         PK BIGINT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORDER_TYPE VARCHAR(10),
         EXT_DHL_CUST_ORD_REF VARCHAR(60), MINIMUM_STATUS VARCHAR(10), MAXIMUM_STATUS VARCHAR(10),
         BILLING_ACCOUNT_NUMBER VARCHAR(30), SINGLE_UNIT_ORDER TINYINT, DESTINATION_ADDRESS_STATE VARCHAR(5),
-        UNIQUE KEY (ORG_ID, ORDER_ID))""",
+        FACILITY_ID VARCHAR(20) DEFAULT 'BR_5078', UNIQUE KEY (ORG_ID, ORDER_ID))""",
     """CREATE TABLE default_dcorder.dco_order_note (
         NOTE_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_PK BIGINT, NOTE_TEXT VARCHAR(200), KEY (ORDER_PK))""",
     """CREATE TABLE default_pickpack.ppk_olpn (
@@ -138,6 +162,11 @@ DDL = [
 ]
 INSERTS = [
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
+    ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP, ORG_ID,"
+     " FACILITY_ID, ACTUAL_END_TIME)", concluidas),
+    ("default_dcorder.dco_original_order (PK, ORIGINAL_ORDER_ID, ORG_ID, FACILITY_ID)", originais),
+    ("default_dcorder.dco_original_order_notes (ORIGINAL_ORDER_PK, ORG_ID, FACILITY_ID, NOTE_TYPE_ID, NOTE_TEXT)",
+     notas_originais),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
      " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER, DESTINATION_ADDRESS_STATE)", dco),
     ("default_dcorder.dco_order_note (ORDER_PK, NOTE_TEXT)", notas),
