@@ -52,8 +52,8 @@ separa pela coluna `SLA`:
 
 | Aba | SLA |
 |---|---|
-| **B2C** | ECOM PURE, ECOM PP e SAC: é o que a rotina trabalha. |
-| **ECOM PERSONA** | ECOM PERSONA. Se não houver nenhuma, a aba sai vazia (só o cabeçalho). |
+| **B2C** | ECOM PURE, ECOM PP e SAC. |
+| **ECOM PERSONA** | ECOM PERSONA, com as mesmas regras do B2C. Se não houver nenhuma, a aba sai vazia (só o cabeçalho). |
 | **B2B** | Todo o resto. |
 
 Colunas usadas:
@@ -114,11 +114,13 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 
 ## Telas
 
-- **Tabela Ecom:** todos os pedidos com as colunas calculadas. Filtros na barra lateral, por qualquer coluna, e os
-  números de linhas, pedidos sem justificativa e Packed. O botão **Baixar Excel** gera uma planilha sem a coluna do
-  índice, com três abas: **B2C** (a tabela da tela, com os filtros), **ECOM PERSONA** e **B2B** (como estão na planilha
-  de entrada).
-- **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças.
+- **Tabela Ecom:** os pedidos B2C com as colunas calculadas. Filtros na barra lateral, por qualquer coluna, e os
+  números de linhas, pedidos sem justificativa e Packed.
+- **Tabela Persona:** o mesmo para os pedidos ECOM PERSONA (com filtros próprios).
+- O botão **Baixar Excel** das duas tabelas gera uma planilha sem a coluna do índice, com três abas: **B2C** e
+  **ECOM PERSONA** com as regras aplicadas (a da tela aberta sai com os filtros) e **B2B** como está na planilha de
+  entrada.
+- **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças (só B2C).
 
 ## Estrutura do projeto
 
