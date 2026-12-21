@@ -23,7 +23,7 @@ PASTA_SQL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
 ARQ_B2B = "consulta_b2b_deliveries.sql"
 ARQ_B2C = "consulta_b2c_linha_tempo.sql"
 ARQ_RASTREIO = "rastreio_order.sql"
-MAX_ORDERS = 20000     # por consulta (protege o banco)
+MAX_ORDERS = 30000     # por consulta (protege o banco)
 TAMANHO_LOTE = 500     # orders por ida ao banco; as listas maiores vão em lotes e os resultados são juntados
 
 def ler_orders(texto):
