@@ -145,21 +145,19 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
-- **Consultar orders:** cole as orders (uma por linha, ou separadas por vírgula ou espaço; até 1000) e clique em
-  **Consultar**. Roda as três consultas da pasta `sql/`, só leitura, e mostra cada uma numa aba:
-  - **Resumo:** uma linha por order colada, com grupo (B2C/B2B), SLA, status, cartons e a **Análise**. A Análise
-    usa o IF do B2C nas orders Ecom (SLA Ecom Partner Program, Ecom Persona ou Ecom Regular) e o IF do B2B nas
-    outras; as colunas *Análise IF B2C* e *Análise IF B2B* mostram o resultado dos dois. Order que o banco não tem
-    sai como *Não achado no banco*.
-  - **Dados das justificativas:** uma linha por order com o que a planilha diz (aba, status, justificativa e
-    responsável que a rotina deu) e o que o banco tem nas consultas das regras: tarefa aberta mais recente
-    (PICK/PACK ou PACK), alocações no Work Allocation e no inventário (onde aparece o *Ready for CM*), cliente,
-    Sem Marketplace, Shortage OLPN, Data Picked / Data NF / tempo picked → NF e Criteria da order.
-  - **Tarefas abertas**, **Alocações (RFCM)** e **Cartons (Sem Marketplace)**: o detalhe dessas consultas.
-  - **Consulta B2B (cartons):** `sql/consulta_b2b_deliveries.sql`, uma linha por carton, com os dois IFs.
-  - **Consulta B2C (linha do tempo):** `sql/consulta_b2c_linha_tempo.sql`, uma linha por order.
-  - **Rastreio** e **Activity tracking:** os dois resultados de `sql/rastreio_order.sql`.
-  - **Baixar Excel da consulta** salva as cinco abas. Se uma consulta falhar, a tela avisa e as outras seguem.
+- **Consultar orders:** quatro abas, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula
+  ou espaço; até 1000), o seu botão **Consultar** e o seu **Baixar Excel**. Tudo só leitura; consulta que falhar vira
+  aviso e as outras partes seguem.
+  - **Consulta B2B:** `sql/consulta_b2b_deliveries.sql` (Consulta1), uma linha por carton, com o **IF do B2B**
+    (`packed.formula_b2b`) em cada carton, e um resumo por order.
+  - **Consulta B2C:** `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), uma linha por order, com o **IF do B2C**
+    (`packed.formula`) calculado nos cartons das deliveries, como nas justificativas (com a Criteria B2C_LABEL).
+  - **Rastreio:** `sql/rastreio_order.sql`, as etapas desde a liberação e o passo a passo do activity tracking.
+  - **Dados das justificativas:** o que a planilha diz da order (aba, status, justificativa, responsável) e o que o
+    banco tem nas consultas das regras: tarefa aberta mais recente (PICK/PACK ou PACK), alocações no Work
+    Allocation e no inventário (onde aparece o *Ready for CM*), cliente, Sem Marketplace, Shortage OLPN, picked → NF
+    e Criteria da order; com o detalhe de tarefas, alocações e cartons.
+  - Order que o banco não tem sai como *Não achado no banco*.
 
 ## Estrutura do projeto
 

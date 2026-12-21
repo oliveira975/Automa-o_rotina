@@ -358,18 +358,25 @@ def pagina_agrupamentos():
             agrupamentos(dados, nome)
 
 
-@st.cache_data(ttl=600, show_spinner="Consultando o banco...")
-def consulta_orders(orders):
-    with engine().connect() as conn:
-        return consultas.consultar(conn, list(orders))
-
-
 # ---------------------------------------------------------------- Página: consultar orders
-NOMES_CONSULTA = {"b2b": "Consulta B2B", "b2c": "Consulta B2C", "rastreio": "Rastreio",
-                  "criteria": "Criteria do activity tracking (B2C_LABEL)", "tarefas": "Tarefas PICK/PACK e PACK",
-                  "alocacoes": "Alocações (Work Allocation / inventário)", "cliente": "Cliente",
-                  "cartons": "Cartons (Sem Marketplace)", "shortage": "Shortage no carton",
-                  "picked_nf": "Tempo picked → NF", "criteria_order": "Criteria da order"}
+# Uma caixa de orders para cada consulta; cada uma busca só a sua, com o seu botão e o seu Excel. Tudo só leitura.
+CONSULTAS = {
+    "b2b": ("Consulta B2B", "A Consulta1 (sql/consulta_b2b_deliveries.sql), uma linha por carton, com o IF do B2B.",
+            consultas.consulta_b2b),
+    "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
+                            "B2C calculado nos cartons das deliveries.", consultas.consulta_b2c),
+    "rastreio": ("Rastreio", "As etapas desde a liberação, as horas paradas e o passo a passo do activity tracking "
+                             "(sql/rastreio_order.sql).", consultas.consulta_rastreio),
+    "justificativas": ("Dados das justificativas", "O que a planilha diz da order e o que o banco tem nas consultas "
+                       "das regras: tarefas PICK/PACK e PACK, alocações (Ready for CM), cliente, Sem Marketplace, "
+                       "shortage no carton, picked → NF e Criteria.", consultas.consulta_justificativas),
+}
+
+
+@st.cache_data(ttl=600, show_spinner="Consultando o banco...")
+def roda_consulta(chave, orders):
+    with engine().connect() as conn:
+        return CONSULTAS[chave][2](conn, list(orders))
 
 
 def na_planilha(orders):
@@ -381,56 +388,53 @@ def na_planilha(orders):
     return pd.DataFrame({'Order': [str(o) for o in orders]}).merge(p, on='Order', how='left')
 
 
-def pagina_consulta():
-    st.subheader("Consultar orders")
-    st.caption("Cole as orders (uma por linha, ou separadas por vírgula ou espaço). Roda a Consulta B2B (por carton), "
-               "a Consulta B2C (linha do tempo), o Rastreio e as consultas das justificativas (tarefas PICK/PACK e "
-               "PACK, alocações / RFCM, Sem Marketplace, shortage no carton, picked → NF), e aplica o IF do B2C nas "
-               "orders Ecom e o do B2B nas outras. Só leitura.")
-    texto = st.text_area("Orders", height=150, key="consulta_texto", label_visibility="collapsed",
-                         placeholder="356927537\n356552968")
-    if st.button("Consultar", type="primary"):
-        st.session_state["consulta_orders"] = tuple(consultas.ler_orders(texto))
-    orders = st.session_state.get("consulta_orders")
+def bloco_consulta(chave):
+    titulo, explicacao, _ = CONSULTAS[chave]
+    st.caption(explicacao)
+    texto = st.text_area(f"Orders para {titulo}", height=120, key=f"txt_{chave}",
+                         placeholder="Uma por linha, ou separadas por vírgula ou espaço")
+    if st.button(f"Consultar {titulo}", type="primary", key=f"btn_{chave}"):
+        st.session_state[f"orders_{chave}"] = tuple(consultas.ler_orders(texto))
+    orders = st.session_state.get(f"orders_{chave}")
     if not orders:
         return
     if len(orders) > consultas.MAX_ORDERS:
         st.error(f"São {len(orders)} orders; o limite é {consultas.MAX_ORDERS} por consulta.")
         return
     try:
-        r = consulta_orders(orders)
+        r = roda_consulta(chave, orders)
     except Exception as e:  # noqa: BLE001
         st.error(f"Não consegui conectar no banco: {e}")
         return
-    for chave, erro in r["erros"].items():
-        st.warning(f"{NOMES_CONSULTA.get(chave, chave)} não respondeu: {erro}")
-
-    res = r["resumo"]
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Orders", len(res))
-    c2.metric("Achadas no banco", int((res["Análise"] != "Não achado no banco").sum()))
-    c3.metric("B2C", int((res.get("Grupo") == "B2C").sum()) if "Grupo" in res else 0)
-    c4.metric("B2B", int((res.get("Grupo") == "B2B").sum()) if "Grupo" in res else 0)
-
-    regras = na_planilha(orders).merge(r["regras"], on="Order", how="left")
-    det = r["detalhes"]
-    abas = {"Resumo": res, "Dados das justificativas": regras, "Tarefas abertas": det["tarefas"],
-            "Alocações (RFCM)": det["alocacoes"], "Cartons (Sem Marketplace)": det["cartons"],
-            "Consulta B2B (cartons)": r["b2b"], "Consulta B2C (linha do tempo)": r["b2c"],
-            "Rastreio": r["rastreio"], "Activity tracking": r["atividades"]}
+    for nome, erro in r["erros"].items():
+        st.warning(f"{nome} não respondeu: {erro}")
+    tabelas = dict(r["tabelas"])
+    if chave == "justificativas" and "Dados das justificativas" in tabelas:
+        tabelas["Dados das justificativas"] = na_planilha(orders).merge(tabelas["Dados das justificativas"],
+                                                                        on="Order", how="left")
+    if not tabelas:
+        return
+    st.caption(f"{len(orders)} order(s) consultada(s).")
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        for nome, d in abas.items():
+        for nome, d in tabelas.items():
             d.to_excel(w, sheet_name=nome[:31], index=False)
-    st.download_button("Baixar Excel da consulta", buf.getvalue(), type="primary",
-                       file_name=f"Consulta_orders_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
+    st.download_button(f"Baixar Excel ({titulo})", buf.getvalue(), key=f"xls_{chave}",
+                       file_name=f"{titulo.replace(' ', '_')}_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    for aba, (nome, d) in zip(st.tabs(list(abas)), abas.items()):
+    for nome, d in tabelas.items():
+        st.markdown(f"**{nome}**")
+        if d.empty:
+            st.info("Nenhuma linha.")
+        else:
+            st.dataframe(d, width="stretch", height=min(600, 38 + 35 * len(d)), hide_index=True)
+
+
+def pagina_consulta():
+    st.subheader("Consultar orders")
+    for aba, chave in zip(st.tabs([CONSULTAS[c][0] for c in CONSULTAS]), CONSULTAS):
         with aba:
-            if d.empty:
-                st.info("Nenhuma linha.")
-            else:
-                st.dataframe(d, width="stretch", height=600, hide_index=True)
+            bloco_consulta(chave)
 
 
 st.navigation([
