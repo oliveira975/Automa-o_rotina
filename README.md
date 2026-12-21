@@ -62,8 +62,8 @@ No **B2B** mudam:
 - A coluna **Análise** do Packed usa a fórmula SE do B2B (`packed.formula_b2b`), que olha só a order, nesta ordem:
   status mínimo Allocated ou Packing → *Em operação*; Loaded ou Packed → *Pedido Finalizado*; PIN = Com PIN →
   *Validar PIN*; mínimo Released e máximo diferente → *Shortage*; Cancelled → *Pedido Cancelado*; mínimo e máximo
-  Released → *Gerar*; sem NF → *Sem Nota*; o resto → *Pedido Finalizado*. O PIN ainda não vem do banco, então o passo
-  *Validar PIN* por enquanto não acontece.
+  Released → *Gerar*; sem NF → *Sem Nota*; o resto → *Pedido Finalizado*. Com PIN = destino em AM, AP, RR, RO ou AC
+  (`DESTINATION_ADDRESS_STATE` da order, como na query de deliveries).
 
 Colunas usadas:
 

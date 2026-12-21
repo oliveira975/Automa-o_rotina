@@ -74,7 +74,8 @@ for o, sla, status, pecas in ordens[["Order", "SLA", "Status", "Peças"]].itertu
     tem_nf = rnd.random() < 0.8
     nf = f"{rnd.randint(100000, 999999)}" if tem_nf else None
     unidades = 1 if pd.isna(pecas) or pecas <= 1 else 0
-    dco.append((pk, org, o, tipo, ref, minimo, maximo, nf, unidades))
+    estado = rnd.choice(["SP"] * 6 + ["RJ", "MG", "PR", "AM", "RO", "AC"])   # AM/AP/RR/RO/AC = Com PIN
+    dco.append((pk, org, o, tipo, ref, minimo, maximo, nf, unidades, estado))
     if tem_nf:
         notas.append((pk, f"NF {nf}"))
 
@@ -120,7 +121,8 @@ DDL = [
     """CREATE TABLE default_dcorder.dco_order (
         PK BIGINT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORDER_TYPE VARCHAR(10),
         EXT_DHL_CUST_ORD_REF VARCHAR(60), MINIMUM_STATUS VARCHAR(10), MAXIMUM_STATUS VARCHAR(10),
-        BILLING_ACCOUNT_NUMBER VARCHAR(30), SINGLE_UNIT_ORDER TINYINT, UNIQUE KEY (ORG_ID, ORDER_ID))""",
+        BILLING_ACCOUNT_NUMBER VARCHAR(30), SINGLE_UNIT_ORDER TINYINT, DESTINATION_ADDRESS_STATE VARCHAR(5),
+        UNIQUE KEY (ORG_ID, ORDER_ID))""",
     """CREATE TABLE default_dcorder.dco_order_note (
         NOTE_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_PK BIGINT, NOTE_TEXT VARCHAR(200), KEY (ORDER_PK))""",
     """CREATE TABLE default_pickpack.ppk_olpn (
@@ -137,7 +139,7 @@ DDL = [
 INSERTS = [
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
-     " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER)", dco),
+     " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER, DESTINATION_ADDRESS_STATE)", dco),
     ("default_dcorder.dco_order_note (ORDER_PK, NOTE_TEXT)", notas),
     ("default_pickpack.ppk_olpn (ORG_ID, FACILITY_ID, BUSINESS_UNIT_ID, OLPN_ID, ORDER_ID, ORDER_TYPE, STATUS,"
      " TRACKING_NUMBER, UPDATED_TIMESTAMP, CURRENT_LOCATION_ID, CROSS_REFERENCE_LPN_ID)", olpns),

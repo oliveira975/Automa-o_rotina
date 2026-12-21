@@ -65,13 +65,15 @@ def sem_marketplace(c):
 STATUS_ORDEM = {'0000': 'Created', '0500': 'Draft', '1000': 'Released', '1500': 'Work In Progress', '2090': 'Allocated',
                 '7100': 'Packing', '7200': 'Packed', '7400': 'Staged', '7600': 'Manifested', '7800': 'Loaded',
                 '8000': 'Shipped', '8590': 'Work Completed', '9000': 'Cancelled'}
+# PIN, como na query de deliveries (Consulta1): destino num destes estados = Com PIN
+ESTADOS_PIN = {'AM', 'AP', 'RR', 'RO', 'AC'}
 STATUS_CARTON = {'0000': 'Initiated', '1000': 'Created', '6800': 'Picking', '7000': 'Picked', '7100': 'Packing',
                  '7200': 'Packed', '7600': 'Manifested', '7800': 'Loaded', '7900': 'PendingShipConfirm',
                  '8000': 'Shipped', '9000': 'Cancelled'}
 
 SQL_DELIVERIES = text("""
     SELECT ord.ORDER_ID, ord.MINIMUM_STATUS, ord.MAXIMUM_STATUS, ord.BILLING_ACCOUNT_NUMBER, ord.SINGLE_UNIT_ORDER,
-           olpn.OLPN_ID, olpn.STATUS AS STATUS_OLPN, olpn.CURRENT_LOCATION_ID, olpn.CROSS_REFERENCE_LPN_ID
+           ord.DESTINATION_ADDRESS_STATE, olpn.OLPN_ID, olpn.STATUS AS STATUS_OLPN, olpn.CURRENT_LOCATION_ID, olpn.CROSS_REFERENCE_LPN_ID
     FROM default_dcorder.dco_order ord
     LEFT JOIN default_pickpack.ppk_olpn olpn
            ON olpn.ORG_ID = ord.ORG_ID AND olpn.ORDER_ID = ord.ORDER_ID AND olpn.STATUS <> '9000'
@@ -150,6 +152,7 @@ def deliveries(conn, orders):
         'Carton': txt(d['OLPN_ID']),
         'Posicao Atual': txt(d['CURRENT_LOCATION_ID']),
         'Cross Reference': txt(d['CROSS_REFERENCE_LPN_ID']),
+        'PIN': txt(d['DESTINATION_ADDRESS_STATE']).str.upper().isin(ESTADOS_PIN).map({True: 'Com PIN', False: 'Sem PIN'}),
     })
 
 
@@ -203,8 +206,7 @@ def formula(l):
 
 
 def formula_b2b(l):
-    """A fórmula SE do B2B, na mesma ordem. Só olha a order (status mínimo/máximo, PIN e NF), não o carton.
-    PIN: ainda não sabemos de onde vem; sem a coluna PIN, o passo "Validar PIN" nunca acontece."""
+    """A fórmula SE do B2B, na mesma ordem. Só olha a order (status mínimo/máximo, PIN e NF), não o carton."""
     eq = lambda campo, v: str(l.get(campo) or '').strip().lower() == v.lower()  # noqa: E731
     mn = lambda v: eq('Status Minimo Delivery', v)  # noqa: E731
     mx = lambda v: eq('Status Maximo Delivery', v)  # noqa: E731
