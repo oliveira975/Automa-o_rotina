@@ -145,6 +145,16 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
+- **Consultar orders:** cole as orders (uma por linha, ou separadas por vírgula ou espaço; até 1000) e clique em
+  **Consultar**. Roda as três consultas da pasta `sql/`, só leitura, e mostra cada uma numa aba:
+  - **Resumo:** uma linha por order colada, com grupo (B2C/B2B), SLA, status, cartons e a **Análise**. A Análise
+    usa o IF do B2C nas orders Ecom (SLA Ecom Partner Program, Ecom Persona ou Ecom Regular) e o IF do B2B nas
+    outras; as colunas *Análise IF B2C* e *Análise IF B2B* mostram o resultado dos dois. Order que o banco não tem
+    sai como *Não achado no banco*.
+  - **Consulta B2B (cartons):** `sql/consulta_b2b_deliveries.sql`, uma linha por carton, com os dois IFs.
+  - **Consulta B2C (linha do tempo):** `sql/consulta_b2c_linha_tempo.sql`, uma linha por order.
+  - **Rastreio** e **Activity tracking:** os dois resultados de `sql/rastreio_order.sql`.
+  - **Baixar Excel da consulta** salva as cinco abas. Se uma consulta falhar, a tela avisa e as outras seguem.
 
 ## Estrutura do projeto
 
@@ -152,6 +162,9 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 rotina_01.py      o app: lê a planilha, aplica as regras e monta as telas
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
+consultas.py      a aba Consultar orders: roda os arquivos da pasta sql/ para as orders coladas e aplica os dois IFs
+sql/consulta_b2b_deliveries.sql  Consulta B2B (Consulta1), uma linha por carton
+sql/consulta_b2c_linha_tempo.sql Consulta B2C, a linha do tempo da order
 sql/rastreio_order.sql  consulta para rodar no cliente SQL: a linha do tempo da order desde a liberação (onda,
                   tarefas, picking, carton, NF, staged, loaded, shipped, ship confirm), as horas entre as etapas, a
                   última etapa e há quanto tempo está parada; embaixo, o passo a passo do activity tracking

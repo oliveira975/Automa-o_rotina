@@ -190,6 +190,48 @@ DDL = [
     """CREATE TABLE default_task.tsk_activity_tracking (
         ACTIVITY_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), CONTAINER_ID VARCHAR(30),
         CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID), KEY (ORDER_ID))""",
+    # colunas que só as consultas da pasta sql/ (aba Consultar orders e rastreio) usam
+    """ALTER TABLE default_dcorder.dco_order
+        ADD COLUMN CREATED_TIMESTAMP DATETIME, ADD COLUMN UPDATED_TIMESTAMP DATETIME,
+        ADD COLUMN STATUS_CHANGE_DATE_TIME DATETIME, ADD COLUMN PICKUP_END_DATE_TIME DATETIME,
+        ADD COLUMN BUSINESS_UNIT_ID VARCHAR(20) DEFAULT 'CID000068', ADD COLUMN PRE_PACK_TYPE_ID VARCHAR(10),
+        ADD COLUMN BILL_TO_FACILITY_ID VARCHAR(20), ADD COLUMN EXT_DHL_CUSTOMER_BILL_TO VARCHAR(20),
+        ADD COLUMN DESTINATION_ADDRESS_FIRSTNAME VARCHAR(60), ADD COLUMN DESTINATION_ADDRESS_CITY VARCHAR(60),
+        ADD COLUMN JSON_STORE JSON""",
+    """ALTER TABLE default_pickpack.ppk_olpn
+        ADD COLUMN CREATED_TIMESTAMP DATETIME, ADD COLUMN SHIP_VIA_ID VARCHAR(10), ADD COLUMN LAST_LOCATION_ID VARCHAR(30),
+        ADD COLUMN TOTAL_LPN_QTY DECIMAL(12, 2), ADD COLUMN ORDER_PLANNING_RUN_ID VARCHAR(50), ADD COLUMN PALLET_ID VARCHAR(30),
+        ADD COLUMN CONTAINER_SIZE_ID VARCHAR(20), ADD COLUMN STAGED_DATE_TIME DATETIME,
+        ADD COLUMN MANIFESTED_DATE_TIME DATETIME, ADD COLUMN LOADED_DATE_TIME DATETIME, ADD COLUMN SHIPPED_DATE_TIME DATETIME""",
+    """ALTER TABLE default_dcorder.dco_order_line
+        ADD COLUMN STATUS VARCHAR(20), ADD COLUMN ORDERED_QUANTITY DECIMAL(12, 2),
+        ADD COLUMN ORIGINAL_ORDERED_QUANTITY DECIMAL(12, 2), ADD COLUMN PACKED_DATE_TIME DATETIME,
+        ADD COLUMN LOADED_DATE_TIME DATETIME, ADD COLUMN SHIPPED_DATE_TIME DATETIME""",
+    "ALTER TABLE default_pickpack.tsk_task_detail ADD COLUMN ACTUAL_START_TIME DATETIME",
+    """ALTER TABLE default_task.tsk_activity_tracking
+        ADD COLUMN TRANSACTION_TYPE_ID VARCHAR(30), ADD COLUMN OLD_STATUS VARCHAR(10), ADD COLUMN NEW_STATUS VARCHAR(10),
+        ADD COLUMN SOURCE_LOCATION_ID VARCHAR(30), ADD COLUMN TARGET_LOCATION_ID VARCHAR(30), ADD COLUMN USER_ID VARCHAR(30),
+        ADD COLUMN TASK_ID VARCHAR(30), ADD COLUMN ORDER_PLANNING_RUN_ID VARCHAR(30)""",
+    "CREATE DATABASE IF NOT EXISTS default_workrelease",
+    "CREATE DATABASE IF NOT EXISTS default_shipconfirm",
+    "DROP TABLE IF EXISTS default_workrelease.wr_order_planning_run, default_shipconfirm.shc_ship_confirm_entry,"
+    " default_shipconfirm.shc_ship_confirm_batch",
+    """CREATE TABLE default_workrelease.wr_order_planning_run (
+        ORG_ID VARCHAR(20), ORDER_PLANNING_RUN_ID VARCHAR(50), CREATED_TIMESTAMP DATETIME)""",
+    """CREATE TABLE default_shipconfirm.shc_ship_confirm_entry (
+        ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), SHIP_CONFIRM_BATCH_ID VARCHAR(50))""",
+    """CREATE TABLE default_shipconfirm.shc_ship_confirm_batch (
+        ORG_ID VARCHAR(20), SHIP_CONFIRM_BATCH_ID VARCHAR(50), SHIP_CONFIRM_DATE_TIME DATETIME)""",
+]
+# depois dos INSERTs: datas e campos para as consultas da pasta sql/ terem o que mostrar (UTC, como no banco real)
+AJUSTES = [
+    "UPDATE default_dcorder.dco_order SET CREATED_TIMESTAMP = UTC_TIMESTAMP() - INTERVAL (PK % 72 + 24) HOUR,"
+    " UPDATED_TIMESTAMP = UTC_TIMESTAMP() - INTERVAL (PK % 20) HOUR, DESTINATION_ADDRESS_CITY = 'CIDADE TESTE',"
+    " DESTINATION_ADDRESS_FIRSTNAME = ELT(PK % 4 + 1, 'CLIENTE TESTE', 'NS2 TESTE', 'SBF TESTE', 'LOJA TESTE')",
+    "UPDATE default_pickpack.ppk_olpn SET CREATED_TIMESTAMP = UPDATED_TIMESTAMP - INTERVAL 2 HOUR, TOTAL_LPN_QTY = 1,"
+    " SHIP_VIA_ID = ELT(CHAR_LENGTH(OLPN_ID) % 4 + 1, 'ME2', 'LGEX', 'NTS', 'PATR')",
+    "UPDATE default_dcorder.dco_order_line l JOIN default_dcorder.dco_order o ON o.ORDER_ID = l.ORDER_ID"
+    " SET l.ORDERED_QUANTITY = 1, l.ORIGINAL_ORDERED_QUANTITY = 2, l.STATUS = 'Released'",
 ]
 INSERTS = [
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
@@ -220,5 +262,7 @@ with eng.begin() as c:
             c.execute(text(f"INSERT INTO {tabela} VALUES ({', '.join(':' + x for x in nomes)})"),
                       [dict(zip(nomes, linha)) for linha in linhas])
         print(f"{tabela.split(' ')[0]}: {len(linhas)} linhas")
-    for db in ("default_pickpack", "default_dcorder", "default_task"):
+    for sql in AJUSTES:
+        c.execute(text(sql))
+    for db in ("default_pickpack", "default_dcorder", "default_task", "default_workrelease", "default_shipconfirm"):
         c.execute(text(f"GRANT SELECT ON {db}.* TO 'teste'@'%'"))

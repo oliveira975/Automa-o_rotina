@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, text, bindparam
 from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 
+import consultas
 import packed
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  # lê DB_USER / DB_PASS / DB_HOST do .env
@@ -386,10 +387,68 @@ def pagina_agrupamentos():
             agrupamentos(dados, nome)
 
 
+@st.cache_data(ttl=600, show_spinner="Consultando o banco...")
+def consulta_orders(orders):
+    with engine().connect() as conn:
+        return consultas.consultar(conn, list(orders))
+
+
+# ---------------------------------------------------------------- Página: consultar orders
+NOMES_CONSULTA = {"b2b": "Consulta B2B", "b2c": "Consulta B2C", "rastreio": "Rastreio",
+                  "criteria": "Criteria do activity tracking (B2C_LABEL)"}
+
+
+def pagina_consulta():
+    st.subheader("Consultar orders")
+    st.caption("Cole as orders (uma por linha, ou separadas por vírgula ou espaço). Roda a Consulta B2B (por carton), "
+               "a Consulta B2C (linha do tempo) e o Rastreio, e aplica o IF do B2C nas orders Ecom e o do B2B nas outras.")
+    texto = st.text_area("Orders", height=150, key="consulta_texto", label_visibility="collapsed",
+                         placeholder="356927537\n356552968")
+    if st.button("Consultar", type="primary"):
+        st.session_state["consulta_orders"] = tuple(consultas.ler_orders(texto))
+    orders = st.session_state.get("consulta_orders")
+    if not orders:
+        return
+    if len(orders) > consultas.MAX_ORDERS:
+        st.error(f"São {len(orders)} orders; o limite é {consultas.MAX_ORDERS} por consulta.")
+        return
+    try:
+        r = consulta_orders(orders)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Não consegui conectar no banco: {e}")
+        return
+    for chave, erro in r["erros"].items():
+        st.warning(f"{NOMES_CONSULTA.get(chave, chave)} não respondeu: {erro}")
+
+    res = r["resumo"]
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Orders", len(res))
+    c2.metric("Achadas no banco", int((res["Análise"] != "Não achado no banco").sum()))
+    c3.metric("B2C", int((res.get("Grupo") == "B2C").sum()) if "Grupo" in res else 0)
+    c4.metric("B2B", int((res.get("Grupo") == "B2B").sum()) if "Grupo" in res else 0)
+
+    abas = {"Resumo": res, "Consulta B2B (cartons)": r["b2b"], "Consulta B2C (linha do tempo)": r["b2c"],
+            "Rastreio": r["rastreio"], "Activity tracking": r["atividades"]}
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, d in abas.items():
+            d.to_excel(w, sheet_name=nome[:31], index=False)
+    st.download_button("Baixar Excel da consulta", buf.getvalue(), type="primary",
+                       file_name=f"Consulta_orders_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    for aba, (nome, d) in zip(st.tabs(list(abas)), abas.items()):
+        with aba:
+            if d.empty:
+                st.info("Nenhuma linha.")
+            else:
+                st.dataframe(d, width="stretch", height=600, hide_index=True)
+
+
 st.navigation([
     st.Page(pagina_tabela, title="Tabela Ecom", default=True),
     st.Page(pagina_persona, title="Tabela Persona"),
     st.Page(pagina_b2b, title="Tabela B2B"),
     st.Page(pagina_agrupamentos, title="Agrupamentos"),
+    st.Page(pagina_consulta, title="Consultar orders"),
 ], position="top").run()
 
