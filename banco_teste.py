@@ -7,8 +7,6 @@ Dados inventados (sorteio com semente fixa), só para exercitar a automação:
   default_pickpack.ppk_olpn            -> cartons das ordens Packed (posição, status, tracking)
   default_pickpack.ppk_olpn_document   -> etiquetas e Danfe de cada carton
   default_task.tsk_activity_tracking   -> última Criteria de cada carton (B2C_LABEL) e de cada order
-  default_workrelease.wr_allocation    -> alocações do Work Allocation; o texto do status (Ready for CM)
-                                          vem de wr_allocation_status
 
 Uso (banco do container rotina-v330-mysql-teste, porta 3307):
   .venv\\Scripts\\python.exe banco_teste.py
@@ -47,18 +45,6 @@ for o in ordens.loc[ordens["Status"] == "Allocated", "Order"]:
         tasks.append((order_id, original, "PACK" if tipo == "PICK/PACK" else "PICK/PACK", "1000", min_atras(7000, 8000)))
     if rnd.random() < 0.10:   # task já fechada: não pode aparecer
         tasks.append((order_id, original, "PACK", "9000", agora.to_pydatetime()))
-
-# ---------------------------------------------------------------- wr_allocation (Work Allocation)
-# Allocated sem task em aberto: ~40% com tarefa em Ready for CM; as demais em outros status (não podem contar)
-com_task = {t[0] for t in tasks} | {t[1] for t in tasks if t[1]}
-alocacoes = []
-for o in ordens.loc[ordens["Status"] == "Allocated", "Order"]:
-    if o in com_task:
-        alocacoes.append((ORG, o, None, rnd.choice(["RFCM", "ALOC"])))   # já justificada pelo pick/pack/pack
-    elif rnd.random() < 0.4:
-        alocacoes.append((ORG, o, None, "RFCM") if rnd.random() < 0.9 else (ORG, f"{o}-1", o, "RFCM"))
-    else:
-        alocacoes.append((rnd.choice([ORG] * 9 + ["BR_9999"]), o, None, rnd.choice(["ALOC", "PROG", "COMP"])))
 
 # ---------------------------------------------------------------- dco_order (+ nota)
 PREFIXOS = ["VTX_ML", "AM_ML_", "VTX_MG", "AM_MG_", "VTX_NS", "AM_NS_", "VTX_CN", "AM_CN_", "VTX_DF", "AM_DF_"]
@@ -126,15 +112,6 @@ DDL = [
     "CREATE DATABASE IF NOT EXISTS default_pickpack",
     "CREATE DATABASE IF NOT EXISTS default_dcorder",
     "CREATE DATABASE IF NOT EXISTS default_task",
-    "CREATE DATABASE IF NOT EXISTS default_workrelease",
-    "DROP TABLE IF EXISTS default_workrelease.wr_allocation, default_workrelease.wr_allocation_status",
-    """CREATE TABLE default_workrelease.wr_allocation (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
-        STATUS_ID VARCHAR(20), KEY (ORDER_ID), KEY (ORIGINAL_ORDER_ID))""",
-    """CREATE TABLE default_workrelease.wr_allocation_status (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ALLOCATION_STATUS_ID VARCHAR(20), DESCRIPTION VARCHAR(60))""",
-    """INSERT INTO default_workrelease.wr_allocation_status (ALLOCATION_STATUS_ID, DESCRIPTION) VALUES
-        ('ALOC', 'Allocated'), ('RFCM', 'Ready for CM'), ('PROG', 'In Progress'), ('COMP', 'Completed')""",
     "DROP TABLE IF EXISTS default_pickpack.tsk_task_detail, default_pickpack.ppk_olpn, default_pickpack.ppk_olpn_document,"
     " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking",
     """CREATE TABLE default_pickpack.tsk_task_detail (
@@ -158,7 +135,6 @@ DDL = [
         CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID), KEY (ORDER_ID))""",
 ]
 INSERTS = [
-    ("default_workrelease.wr_allocation (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, STATUS_ID)", alocacoes),
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
      " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER)", dco),
@@ -179,5 +155,5 @@ with eng.begin() as c:
             c.execute(text(f"INSERT INTO {tabela} VALUES ({', '.join(':' + x for x in nomes)})"),
                       [dict(zip(nomes, linha)) for linha in linhas])
         print(f"{tabela.split(' ')[0]}: {len(linhas)} linhas")
-    for db in ("default_pickpack", "default_dcorder", "default_task", "default_workrelease"):
+    for db in ("default_pickpack", "default_dcorder", "default_task"):
         c.execute(text(f"GRANT SELECT ON {db}.* TO 'teste'@'%'"))

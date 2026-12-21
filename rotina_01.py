@@ -159,35 +159,6 @@ print(df[df['Status'] == 'Loaded'])
 df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'DHL']
 df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Putwall', 'DHL']
 
-# Allocated que seguem sem justificativa: tarefa no Work Allocation em "Ready for CM" = Atraso operacional - RFCM
-# Work Allocation = default_workrelease.wr_allocation; o texto do status vem de wr_allocation_status (DESCRIPTION)
-# >>> Se o status mudar de nome no WMS, troque aqui ou ponha STATUS_RFCM=<novo nome> no .env (o .env tem prioridade).
-#     A comparação ignora maiúsculas/minúsculas e espaços nas pontas.
-WA_STATUS_RFCM = (os.environ.get("STATUS_RFCM") or "Ready for CM").strip()
-
-@st.cache_data(ttl=600)
-def consulta_work_allocation(orders):
-    """(ordens com alocação em Ready for CM, erro da consulta ou None). Casa por ORDER_ID ou ORIGINAL_ORDER_ID."""
-    if not orders:
-        return set(), None
-    sql = text("""
-        SELECT DISTINCT a.ORDER_ID, a.ORIGINAL_ORDER_ID
-        FROM default_workrelease.wr_allocation a
-        JOIN default_workrelease.wr_allocation_status s ON s.ALLOCATION_STATUS_ID = a.STATUS_ID
-        WHERE a.ORG_ID = 'BR_5078'
-          AND (a.ORDER_ID IN :orders OR a.ORIGINAL_ORDER_ID IN :orders)
-          AND UPPER(TRIM(s.DESCRIPTION)) = UPPER(:status)
-    """).bindparams(bindparam("orders", expanding=True))
-    try:
-        with engine().connect() as conn:
-            r = pd.read_sql(sql, conn, params={"orders": list(orders), "status": WA_STATUS_RFCM})
-        return (set(r['ORDER_ID'].astype(str)) | set(r['ORIGINAL_ORDER_ID'].dropna().astype(str))) & set(orders), None
-    except Exception as e:  # noqa: BLE001
-        return set(), str(e)   # segue sem a regra RFCM
-
-alloc_vazio = vazio() & (df['Status'] == 'Allocated')
-rfcm, ERRO_RFCM = consulta_work_allocation(tuple(sorted(df.loc[alloc_vazio, 'Order'].unique())))
-df.loc[alloc_vazio & df['Order'].isin(rfcm), ['Justificativa','Responsavel']] = ['Atraso operacional - RFCM', 'DHL']
 print(df[df['Status'] == 'Allocated'])
 
 df.loc[vazio() & (df['Status'] == 'Cancelled'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
@@ -269,8 +240,6 @@ def pagina_tabela():
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
     if ERRO_CRITERIA:
         st.warning(f'Activity tracking não respondeu: a regra B2C_LABEL (Impressoras PutWall) não foi aplicada. {ERRO_CRITERIA}')
-    if ERRO_RFCM:
-        st.warning(f'Work Allocation não respondeu: a regra Ready for CM (RFCM) não foi aplicada. {ERRO_RFCM}')
     with st.sidebar:
         st.header("Filtros")
         candidatas = [c for c in df.columns if df[c].nunique() <= 200]

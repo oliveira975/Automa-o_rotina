@@ -40,7 +40,6 @@ Copie o `.env.example` para `.env` e preencha. O `.env` **nunca** vai para o git
 | `DB_HOST` | Endereço do servidor MySQL (obrigatório). |
 | `DB_PORT` | Porta (padrão 3306). |
 | `DB_SSL_CA` | Certificado SSL. Sem a variável, usa `azure-mysql-ca.pem`; vazia (`DB_SSL_CA=`), conecta sem SSL (banco local de teste). |
-| `STATUS_RFCM` | Nome do status *Ready for CM* no Work Allocation (padrão `Ready for CM`). Mude só se o nome mudar no WMS. |
 
 O certificado da Azure (`azure-mysql-ca.pem`) fica na pasta do projeto e também não vai para o git.
 
@@ -88,13 +87,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Loaded | | Impacto de nota | Adidas |
 | Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | DHL |
 | Allocated | Tarefa aberta mais recente é PACK | Atraso Operacional - Putwall | DHL |
-| Allocated | Ainda sem justificativa e alocação no Work Allocation (`default_workrelease.wr_allocation`) em *Ready for CM* | Atraso operacional - RFCM | DHL |
 | Cancelled | | Pedido de Cancelamento | Adidas |
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |
-
-O nome do status *Ready for CM* fica na constante `WA_STATUS_RFCM` do `rotina_01.py` ou na variável `STATUS_RFCM` do
-`.env`. Se o Work Allocation não responder, a tela avisa e a regra RFCM não roda.
 
 **3. Packed, nesta sequência**
 
