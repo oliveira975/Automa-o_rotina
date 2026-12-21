@@ -361,21 +361,29 @@ def excel(abas):
 
 
 # ---------------- Página 2: agrupamentos
-def pagina_agrupamentos():
+def agrupamentos(dados, nome):
+    """Justificativa x SLA e Cliente x Tipo (ordens e peças) de uma aba."""
+    if dados.empty:
+        st.info(f"A planilha não tem nenhuma linha {nome}.")
+        return
     st.subheader("Justificativa por SLA")
-    just = pd.crosstab(df['Justificativa'].fillna('Sem justificativa'), df['SLA'],
-                       margins=True, margins_name='Total')
-    st.dataframe(just, width="stretch")
+    st.dataframe(pd.crosstab(dados['Justificativa'].fillna('Sem justificativa'), dados['SLA'],
+                             margins=True, margins_name='Total'), width="stretch")
 
     st.subheader("Cliente x Tipo (Mono = 1 peça, Multi = mais de 1)")
+    tipo = dados.assign(Tipo=dados['Tipo'].fillna('Sem peças'))
     c1, c2 = st.columns(2)
     c1.caption("Ordens")
-    c1.dataframe(pd.crosstab(df['Cliente'], df['Tipo'], margins=True, margins_name='Total'),
-                 width="stretch")
+    c1.dataframe(pd.crosstab(tipo['Cliente'], tipo['Tipo'], margins=True, margins_name='Total'), width="stretch")
     c2.caption("Peças")
-    c2.dataframe(pd.pivot_table(df, index='Cliente', columns='Tipo', values='Peças', aggfunc='sum',
-                                fill_value=0, margins=True, margins_name='Total'),
-                 width="stretch")
+    c2.dataframe(pd.pivot_table(tipo, index='Cliente', columns='Tipo', values='Peças', aggfunc='sum',
+                                fill_value=0, margins=True, margins_name='Total'), width="stretch")
+
+
+def pagina_agrupamentos():
+    for aba, (nome, dados) in zip(st.tabs(list(ABAS)), ABAS.items()):
+        with aba:
+            agrupamentos(dados, nome)
 
 
 st.navigation([

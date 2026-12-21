@@ -144,7 +144,7 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - **Tabela Persona** e **Tabela B2B:** o mesmo para os pedidos ECOM PERSONA e B2B (cada uma com filtros próprios).
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
-- **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças (só B2C).
+- **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
 
 ## Estrutura do projeto
 
