@@ -54,7 +54,16 @@ separa pela coluna `SLA`:
 |---|---|
 | **B2C** | ECOM PURE, ECOM PP e SAC. |
 | **ECOM PERSONA** | ECOM PERSONA, com as mesmas regras do B2C. Se não houver nenhuma, a aba sai vazia (só o cabeçalho). |
-| **B2B** | Todo o resto. |
+| **B2B** | Todo o resto, com as regras do B2C menos duas diferenças (abaixo). |
+
+No **B2B** mudam:
+
+- Allocated com tarefa aberta PACK = **Atraso operacional - Packing auditoria** (no B2C e ECOM PERSONA é *Packing putwall*).
+- A coluna **Análise** do Packed usa a fórmula SE do B2B (`packed.formula_b2b`), que olha só a order, nesta ordem:
+  status mínimo Allocated ou Packing → *Em operação*; Loaded ou Packed → *Pedido Finalizado*; PIN = Com PIN →
+  *Validar PIN*; mínimo Released e máximo diferente → *Shortage*; Cancelled → *Pedido Cancelado*; mínimo e máximo
+  Released → *Gerar*; sem NF → *Sem Nota*; o resto → *Pedido Finalizado*. O PIN ainda não vem do banco, então o passo
+  *Validar PIN* por enquanto não acontece.
 
 Colunas usadas:
 
@@ -86,7 +95,7 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Shipped | | Issue de Interface | Adidas |
 | Loaded | | Impacto de nota | Adidas |
 | Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | DHL |
-| Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall | DHL |
+| Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall (B2B: Packing auditoria) | DHL |
 | Cancelled | | Pedido de Cancelamento | Adidas |
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |
@@ -116,10 +125,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 
 - **Tabela Ecom:** os pedidos B2C com as colunas calculadas. Filtros na barra lateral, por qualquer coluna, e os
   números de linhas, pedidos sem justificativa e Packed.
-- **Tabela Persona:** o mesmo para os pedidos ECOM PERSONA (com filtros próprios).
-- O botão **Baixar Excel** das duas tabelas gera uma planilha sem a coluna do índice, com três abas: **B2C** e
-  **ECOM PERSONA** com as regras aplicadas (a da tela aberta sai com os filtros) e **B2B** como está na planilha de
-  entrada.
+- **Tabela Persona** e **Tabela B2B:** o mesmo para os pedidos ECOM PERSONA e B2B (cada uma com filtros próprios).
+- O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
+  **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças (só B2C).
 
 ## Estrutura do projeto

@@ -132,8 +132,14 @@ def consulta_deliveries(orders):
             return d, {}, str(e)   # segue sem a regra B2C_LABEL e sem a Criteria da order
 
 
-def aplicar_regras(df):
-    """As regras de justificativa (B2C e ECOM PERSONA usam as mesmas). Devolve (tabela, erro do activity tracking ou None)."""
+PACK_PUTWALL = 'Atraso operacional - Packing putwall'      # B2C e ECOM PERSONA
+PACK_AUDITORIA = 'Atraso operacional - Packing auditoria'  # B2B
+
+
+def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula):
+    """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
+    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula).
+    Devolve (tabela, erro do activity tracking ou None)."""
     df = df.copy()
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
 
@@ -177,7 +183,7 @@ def aplicar_regras(df):
     df.loc[vazio() & (df['Status'] == 'Loaded'), ['Justificativa','Responsavel']] = ['Impacto de nota', 'Adidas']
 
     df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'DHL']
-    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = ['Atraso operacional - Packing putwall', 'DHL']
+    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = [just_pack, 'DHL']
 
     df.loc[vazio() & (df['Status'] == 'Cancelled'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
 
@@ -208,7 +214,7 @@ def aplicar_regras(df):
     #    Justificativa e Responsável ficam vazios por enquanto (falta definir o responsável de cada resultado).
     pendentes = tuple(sorted(df.loc[packed_vazio(), 'Order'].unique()))
     deliv, criteria_order, erro_criteria = consulta_deliveries(pendentes)
-    analise = packed.analise_por_order(deliv)
+    analise = packed.analise_por_order(deliv, formula)
     resto = packed_vazio()
     df['Análise'] = None
     df.loc[resto, 'Análise'] = df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco')
@@ -221,7 +227,8 @@ def aplicar_regras(df):
 TEM_DATA_NF = 'Data NF' in export.columns
 df, ERRO_CRITERIA = aplicar_regras(df)
 ECOM_PERSONA, ERRO_CRITERIA_PERSONA = aplicar_regras(ECOM_PERSONA)
-ERRO_CRITERIA = ERRO_CRITERIA or ERRO_CRITERIA_PERSONA
+B2B, ERRO_CRITERIA_B2B = aplicar_regras(B2B, PACK_AUDITORIA, packed.formula_b2b)
+ERRO_CRITERIA = ERRO_CRITERIA or ERRO_CRITERIA_PERSONA or ERRO_CRITERIA_B2B
 
 
 st.markdown("""
@@ -238,10 +245,14 @@ def limpar_filtros():
             st.session_state[chave] = []
 
 
-# ---------------- Páginas de tabela: B2C (ECOM PURE / ECOM PP / SAC) e ECOM PERSONA, com as mesmas regras
-def tabela(dados, chave, b2c=None, persona=None):
-    """Tabela com filtros na barra lateral. chave separa os filtros de cada página.
-    b2c/persona: o que vai para cada aba do Excel (a desta página entra filtrada)."""
+# ---------------- Páginas de tabela: B2C (ECOM PURE / ECOM PP / SAC), ECOM PERSONA e B2B
+def tabela(chave):
+    """Tabela da aba chave (B2C, ECOM PERSONA ou B2B) com filtros na barra lateral (separados por página).
+    No Excel, a aba desta página sai filtrada e as outras inteiras."""
+    dados = ABAS[chave]
+    if dados.empty:
+        st.info(f"A planilha não tem nenhuma linha {chave}.")
+        return
     if not TEM_DATA_NF:
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
     if ERRO_CRITERIA:
@@ -278,7 +289,7 @@ def tabela(dados, chave, b2c=None, persona=None):
     c2.metric("Sem justificativa", int(filtrado["Justificativa"].isna().sum()))
     c3.metric("Packed", int((filtrado["Status"] == "Packed").sum()))
 
-    xlsx = excel(filtrado if b2c is None else b2c, filtrado if persona is None else persona)
+    xlsx = excel({**ABAS, chave: filtrado})
     st.download_button("Baixar Excel (B2C, ECOM PERSONA e B2B)", xlsx,
                        file_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx", type="primary",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -286,23 +297,26 @@ def tabela(dados, chave, b2c=None, persona=None):
     st.dataframe(filtrado, width="stretch", height=800, hide_index=True)
 
 
+ABAS = {"B2C": df, "ECOM PERSONA": ECOM_PERSONA, "B2B": B2B}
+
+
 def pagina_tabela():
-    tabela(df, "b2c", persona=ECOM_PERSONA)
+    tabela("B2C")
 
 
 def pagina_persona():
-    if ECOM_PERSONA.empty:
-        st.info("A planilha não tem nenhuma linha ECOM PERSONA.")
-        return
-    tabela(ECOM_PERSONA, "persona", b2c=df)
+    tabela("ECOM PERSONA")
 
 
-def excel(b2c, persona):
-    """Planilha com 3 abas, sem a coluna do índice: B2C e ECOM PERSONA com as regras aplicadas (a da página
-    aberta com os filtros da tela) e B2B como está na planilha de entrada."""
+def pagina_b2b():
+    tabela("B2B")
+
+
+def excel(abas):
+    """Planilha com as 3 abas (B2C, ECOM PERSONA e B2B), com as regras aplicadas e sem a coluna do índice."""
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        for nome, aba in (("B2C", b2c), ("ECOM PERSONA", persona), ("B2B", B2B)):
+        for nome, aba in abas.items():
             aba.to_excel(w, sheet_name=nome, index=False)
     return buf.getvalue()
 
@@ -328,6 +342,7 @@ def pagina_agrupamentos():
 st.navigation([
     st.Page(pagina_tabela, title="Tabela Ecom", default=True),
     st.Page(pagina_persona, title="Tabela Persona"),
+    st.Page(pagina_b2b, title="Tabela B2B"),
     st.Page(pagina_agrupamentos, title="Agrupamentos"),
 ], position="top").run()
 

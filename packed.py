@@ -202,7 +202,29 @@ def formula(l):
     return '-'
 
 
-def analise_por_order(d):
+def formula_b2b(l):
+    """A fórmula SE do B2B, na mesma ordem. Só olha a order (status mínimo/máximo, PIN e NF), não o carton.
+    PIN: ainda não sabemos de onde vem; sem a coluna PIN, o passo "Validar PIN" nunca acontece."""
+    eq = lambda campo, v: str(l.get(campo) or '').strip().lower() == v.lower()  # noqa: E731
+    mn = lambda v: eq('Status Minimo Delivery', v)  # noqa: E731
+    mx = lambda v: eq('Status Maximo Delivery', v)  # noqa: E731
+    regras = [
+        (mn('Allocated') or mn('Packing'), 'Em operação'),
+        (mn('Loaded'), 'Pedido Finalizado'),
+        (mn('Packed'), 'Pedido Finalizado'),
+        (eq('PIN', 'Com PIN'), 'Validar PIN'),
+        (mn('Released') and not mx('Released'), 'Shortage'),
+        (mn('Cancelled'), 'Pedido Cancelado'),
+        (mn('Released') and mx('Released'), 'Gerar'),
+        (eq('Nota Fiscal', 'Sem NF'), 'Sem Nota'),
+    ]
+    for cond, rotulo in regras:
+        if cond:
+            return rotulo
+    return 'Pedido Finalizado'
+
+
+def analise_por_order(d, formula=formula):
     """A fórmula em cada carton; a order fica com os resultados distintos dos cartons, juntos por ' / '."""
     if d.empty:
         return {}
