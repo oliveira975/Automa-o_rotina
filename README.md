@@ -86,7 +86,7 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Shipped | | Issue de Interface | Adidas |
 | Loaded | | Impacto de nota | Adidas |
 | Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | DHL |
-| Allocated | Tarefa aberta mais recente é PACK | Atraso Operacional - Putwall | DHL |
+| Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall | DHL |
 | Cancelled | | Pedido de Cancelamento | Adidas |
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |

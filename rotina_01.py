@@ -157,7 +157,7 @@ df.loc[vazio() & (df['Status'] == 'Loaded'), ['Justificativa','Responsavel']] = 
 print(df[df['Status'] == 'Loaded'])
 
 df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'DHL']
-df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Putwall', 'DHL']
+df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = ['Atraso operacional - Packing putwall', 'DHL']
 
 print(df[df['Status'] == 'Allocated'])
 
