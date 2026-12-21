@@ -133,6 +133,16 @@ def consulta_deliveries(orders):
 
 
 @st.cache_data(ttl=600)
+def consulta_shortage_olpn(orders):
+    """({Order: resultado do shortage no carton}, erro ou None)."""
+    try:
+        with engine().connect() as conn:
+            return packed.shortage_olpn(conn, orders), None
+    except Exception as e:  # noqa: BLE001
+        return {}, f"Shortage no carton: {e}"
+
+
+@st.cache_data(ttl=600)
 def consulta_picked_nf(orders):
     """(Data Picked / Data NF Banco / Tempo Picked → NF por order, erro ou None)."""
     try:
@@ -232,6 +242,14 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
     df['Criteria Order'] = None
     df.loc[resto, 'Criteria Order'] = df.loc[resto, 'Order'].map(criteria_order)
 
+    # Shortage e Released: o que aconteceu no carton (OLPN) que teve shortage. Coluna só informativa:
+    #   todas as peças cortadas = Shortage total (a gente roda); algum item picked/picking = Inventário
+    eh_short = df['Status'].isin(['Shortage', 'Released'])
+    short, erro_short = consulta_shortage_olpn(tuple(sorted(df.loc[eh_short, 'Order'].unique())))
+    df['Shortage OLPN'] = None
+    df.loc[eh_short, 'Shortage OLPN'] = df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton')
+    erro_criteria = erro_criteria or erro_short
+
     # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
     if com_picked_nf:
         eh_packed = df['Status'] == 'Packed'
@@ -276,8 +294,8 @@ def tabela(chave):
     if not TEM_DATA_NF:
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
     if ERRO_CRITERIA:
-        st.warning(f'Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL ou '
-                   f'tempo picked → NF). {ERRO_CRITERIA}')
+        st.warning(f'Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL, '
+                   f'tempo picked → NF ou shortage no carton). {ERRO_CRITERIA}')
     with st.sidebar:
         st.header("Filtros")
         candidatas = [c for c in dados.columns if dados[c].nunique() <= 200]

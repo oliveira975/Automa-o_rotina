@@ -95,6 +95,29 @@ for d in dco:
         nf_em = fim + pd.Timedelta(minutes=rnd.randint(10, 60 * 48))
         notas_originais.append((d[0], ORG, ORG, "CO", f"NF_ISSUE_DATE={nf_em:%Y-%m-%dT%H:%M:%S}"))
 
+# ---------------------------------------------------------------- shortage no carton (Shortage e Released)
+# ppk_olpn_detail: linhas (itens) dos cartons; dco_order_line aponta o carton do shortage (SHORTED_OLPN_ID)
+# casos: total (tudo cortado, nada separado), inventário (um item picked/picking), parcial, e sem shortage
+detalhes, linhas_order, ns = [], [], 0
+for o in ordens.loc[ordens["Status"].isin(["Shortage", "Released"]), "Order"]:
+    caso = rnd.choice(["total", "total", "inventario", "inventario", "parcial", "nenhum"])
+    if caso == "nenhum":
+        continue
+    ns += 1
+    olpn = f"S{ns:09d}"
+    for i in range(rnd.randint(1, 3)):
+        ini = rnd.randint(1, 3)
+        if caso == "total":
+            detalhes.append((ORG, o, None, olpn, "9000", ini, 0, ini))
+        elif caso == "inventario":
+            if i == 0:   # este item foi separado; os outros (se houver) cortados
+                detalhes.append((ORG, o, None, olpn, rnd.choice(["6800", "7000"]), ini, ini, 0))
+            else:
+                detalhes.append((ORG, o, None, olpn, "1000", ini, 0, ini))
+        else:   # parcial: cortou só parte, sem nada separado
+            detalhes.append((ORG, o, None, olpn, "1000", ini + 1, 0, 1))
+    linhas_order.append((ORG, o, None, olpn if rnd.random() < 0.5 else None))
+
 # ---------------------------------------------------------------- ppk_olpn (+ documentos, activity tracking)
 # cartons das ordens Packed/Packing, com posições que caem em cada ramo da fórmula SE
 POSICOES = ["HSP-01", "PDDIVE01", "PDPPAG01", "PP-AGE01", "PDMRKT01", "PD-MEL01", "PDAGNF01", "GP-0101", "SAC-01",
@@ -131,7 +154,15 @@ DDL = [
     "CREATE DATABASE IF NOT EXISTS default_task",
     "DROP TABLE IF EXISTS default_pickpack.tsk_task_detail, default_pickpack.ppk_olpn, default_pickpack.ppk_olpn_document,"
     " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking,"
-    " default_dcorder.dco_original_order, default_dcorder.dco_original_order_notes",
+    " default_dcorder.dco_original_order, default_dcorder.dco_original_order_notes,"
+    " default_pickpack.ppk_olpn_detail, default_dcorder.dco_order_line",
+    """CREATE TABLE default_pickpack.ppk_olpn_detail (
+        OLPN_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50),
+        ORIGINAL_ORDER_ID VARCHAR(50), OLPN_ID VARCHAR(30), STATUS VARCHAR(10), INITIAL_QUANTITY DECIMAL(12, 2),
+        PICKED_QUANTITY DECIMAL(12, 2), SHORTED_QUANTITY DECIMAL(12, 2), KEY (ORDER_ID), KEY (OLPN_ID))""",
+    """CREATE TABLE default_dcorder.dco_order_line (
+        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORDER_PLANNING_RUN_ID VARCHAR(50),
+        SHORTED_OLPN_ID VARCHAR(30), KEY (ORDER_ID))""",
     """CREATE TABLE default_pickpack.tsk_task_detail (
         TASK_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
         TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, ORG_ID VARCHAR(20) DEFAULT 'BR_5078',
@@ -167,6 +198,9 @@ INSERTS = [
     ("default_dcorder.dco_original_order (PK, ORIGINAL_ORDER_ID, ORG_ID, FACILITY_ID)", originais),
     ("default_dcorder.dco_original_order_notes (ORIGINAL_ORDER_PK, ORG_ID, FACILITY_ID, NOTE_TYPE_ID, NOTE_TEXT)",
      notas_originais),
+    ("default_pickpack.ppk_olpn_detail (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, OLPN_ID, STATUS, INITIAL_QUANTITY,"
+     " PICKED_QUANTITY, SHORTED_QUANTITY)", detalhes),
+    ("default_dcorder.dco_order_line (ORG_ID, ORDER_ID, ORDER_PLANNING_RUN_ID, SHORTED_OLPN_ID)", linhas_order),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
      " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER, DESTINATION_ADDRESS_STATE)", dco),
     ("default_dcorder.dco_order_note (ORDER_PK, NOTE_TEXT)", notas),

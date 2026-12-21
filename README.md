@@ -103,6 +103,19 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |
 
+**Shortage no carton (coluna Shortage OLPN, só informativa, nas três abas).** Nas linhas Shortage e Released, o app
+olha os cartons (OLPN) da order que tiveram shortage (`ppk_olpn_detail` com `SHORTED_QUANTITY` > 0, ou o
+`SHORTED_OLPN_ID` da linha da order) e as linhas (itens) deles:
+
+| Resultado | Quando |
+|---|---|
+| Inventário (item picked/picking) | Algum item do carton foi separado (`PICKED_QUANTITY` > 0) ou está em Picking (6800) / Picked (7000) |
+| Shortage total (a gente roda) | Nenhum item separado e todas as peças do carton cortadas |
+| Shortage parcial (sem picking) | Cortou só parte das peças, sem nada separado |
+| Sem shortage no carton | O banco não tem carton com shortage para a order |
+
+Com mais de um carton: Inventário se algum for Inventário; total só se todos forem total.
+
 **3. Packed, nesta sequência**
 
 1. **Sem nota (Adidas):** a `Data NF` está vazia.
