@@ -129,6 +129,15 @@ PACK_PUTWALL = 'Atraso operacional - Packing putwall'      # B2C e ECOM PERSONA
 PACK_AUDITORIA = 'Atraso operacional - Packing auditoria'  # B2B
 
 
+def nova_coluna(df, nome, mascara=None, valores=None):
+    """Cria a coluna como object (no pandas 3 o texto vira o tipo str, que recusa outros valores) e, se vier
+    mascara/valores, preenche só essas linhas. Valor que faltar fica vazio (None)."""
+    df[nome] = pd.Series(None, index=df.index, dtype=object)
+    if mascara is not None and mascara.any():
+        v = pd.Series(valores, index=df.index[mascara]) if not isinstance(valores, pd.Series) else valores
+        df.loc[mascara, nome] = v.astype(object).where(v.notna(), None).to_numpy(dtype=object)
+
+
 def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False):
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
     just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula; com_picked_nf traz o tempo picked -> NF).
@@ -141,6 +150,7 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
     tasks['Order'] = tasks['ORDER_ID'].astype(str).where(tasks['ORDER_ID'].astype(str).isin(allocated), tasks['ORIGINAL_ORDER_ID'].astype(str))
     tasks = tasks.sort_values('CREATED_TIMESTAMP', ascending=False).drop_duplicates('Order')  # task mais recente da ordem
     df = df.merge(tasks[['Order', 'TYPE_ID']].rename(columns={'TYPE_ID': 'Type'}), on='Order', how='left')
+    df['Type'] = df['Type'].astype(object)
     df.loc[df['Status'] != 'Allocated', 'Type'] = None
 
     clientes = consulta_cliente(df['Order'].unique().tolist())
@@ -155,7 +165,7 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
 
     # 1 peça = Mono, mais de 1 = Multi
     df['Peças'] = pd.to_numeric(df['Peças'], errors='coerce')
-    df['Tipo'] = None
+    nova_coluna(df, 'Tipo')
     df.loc[df['Peças'] == 1, 'Tipo'] = 'Mono'
     df.loc[df['Peças'] > 1, 'Tipo'] = 'Multi'
 
@@ -209,18 +219,15 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
     deliv, criteria_order, erro_criteria = consulta_deliveries(pendentes)
     analise = packed.analise_por_order(deliv, formula)
     resto = packed_vazio()
-    df['Análise'] = None
-    df.loc[resto, 'Análise'] = df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco')
+    nova_coluna(df, 'Análise', resto, df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco'))
     # Criteria da última atividade da order no activity tracking (últimos 7 dias); vazia se não tem
-    df['Criteria Order'] = None
-    df.loc[resto, 'Criteria Order'] = df.loc[resto, 'Order'].map(criteria_order)
+    nova_coluna(df, 'Criteria Order', resto, df.loc[resto, 'Order'].map(criteria_order))
 
     # Shortage e Released: o que aconteceu no carton (OLPN) que teve shortage. Coluna só informativa:
     #   todas as peças cortadas = Shortage total (a gente roda); algum item picked/picking = Inventário
     eh_short = df['Status'].isin(['Shortage', 'Released'])
     short, erro_short = consulta_shortage_olpn(tuple(sorted(df.loc[eh_short, 'Order'].unique())))
-    df['Shortage OLPN'] = None
-    df.loc[eh_short, 'Shortage OLPN'] = df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton')
+    nova_coluna(df, 'Shortage OLPN', eh_short, df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton'))
     erro_criteria = erro_criteria or erro_short
 
     # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
@@ -229,8 +236,7 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
         pnf, erro_pnf = consulta_picked_nf(tuple(sorted(df.loc[eh_packed, 'Order'].unique())))
         pnf = pnf.set_index('Order')
         for col in pnf.columns:
-            df[col] = None
-            df.loc[eh_packed, col] = df.loc[eh_packed, 'Order'].map(pnf[col])
+            nova_coluna(df, col, eh_packed, df.loc[eh_packed, 'Order'].map(pnf[col]))
         erro_criteria = erro_criteria or erro_pnf
     return df, erro_criteria
 

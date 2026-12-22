@@ -239,7 +239,7 @@ def consulta_cliente(conn, orders):
         por_order = por_order.merge(c.assign(Order=c["Order"].astype(str)), on="Order", how="left")
     for col in ("Cliente", "SLA"):
         if col not in por_order:
-            por_order[col] = None
+            por_order[col] = pd.Series(None, index=por_order.index, dtype=object)
     por_order["Cliente"] = por_order["Cliente"].fillna("Não achado no banco")
     resumo = (por_order.assign(SLA=por_order["SLA"].fillna("")).groupby(["Cliente", "SLA"]).size()
               .rename("Orders").reset_index().sort_values("Orders", ascending=False, ignore_index=True))

@@ -325,39 +325,49 @@ def analise_por_order(d, formula=formula):
 
 
 # ---------------------------------------------------------------- 6. shortage no carton (Shortage e Released)
-# Os cartons (OLPN) da order que tiveram shortage: os que têm alguma linha com SHORTED_QUANTITY > 0 ou que a linha
-# da order aponta como SHORTED_OLPN_ID. Para cada carton, todas as linhas (itens) dele.
-SQL_SHORTAGE_OLPN = text("""
-    SELECT d.ORDER_ID, d.ORIGINAL_ORDER_ID, d.OLPN_ID, d.STATUS,
-           d.INITIAL_QUANTITY, d.PICKED_QUANTITY, d.SHORTED_QUANTITY
+# Em duas consultas leves, em lotes, para não varrer a ppk_olpn_detail (tabela grande):
+#   1. os cartons da order com shortage: linha do carton com SHORTED_QUANTITY > 0, ou o SHORTED_OLPN_ID da linha da
+#      order. Só pela ORDER_ID e com UNION (um OR entre colunas faria o MySQL ler a tabela inteira).
+#   2. os totais de cada um desses cartons, somados no banco: uma linha por carton, não uma por item.
+# Limite de 1 min por consulta.
+SQL_SHORTAGE_CARTONS = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ d.ORDER_ID, d.OLPN_ID
     FROM default_pickpack.ppk_olpn_detail d
-    WHERE d.ORG_ID = :org
-      AND (d.ORDER_ID IN :orders OR d.ORIGINAL_ORDER_ID IN :orders)
-      AND d.OLPN_ID IN (
-            SELECT x.OLPN_ID FROM default_pickpack.ppk_olpn_detail x
-             WHERE x.ORG_ID = :org AND (x.ORDER_ID IN :orders OR x.ORIGINAL_ORDER_ID IN :orders)
-               AND x.SHORTED_QUANTITY > 0
-            UNION
-            SELECT l.SHORTED_OLPN_ID FROM default_dcorder.dco_order_line l
-             WHERE l.ORG_ID = :org AND l.ORDER_ID IN :orders AND l.SHORTED_OLPN_ID IS NOT NULL)
+    WHERE d.ORG_ID = :org AND d.ORDER_ID IN :orders AND d.SHORTED_QUANTITY > 0
+    UNION
+    SELECT l.ORDER_ID, l.SHORTED_OLPN_ID
+    FROM default_dcorder.dco_order_line l
+    WHERE l.ORG_ID = :org AND l.ORDER_ID IN :orders AND l.SHORTED_OLPN_ID IS NOT NULL
 """).bindparams(bindparam('orders', expanding=True))
 
 # status da linha do carton que contam como "teve picking": Picking (6800) e Picked (7000)
-STATUS_PICKING = {'6800', '7000'}
+SQL_SHORTAGE_TOTAIS = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ d.OLPN_ID,
+           SUM(COALESCE(d.INITIAL_QUANTITY, 0)) AS inicial,
+           SUM(COALESCE(d.PICKED_QUANTITY, 0))  AS separado,
+           SUM(COALESCE(d.SHORTED_QUANTITY, 0)) AS cortado,
+           SUM(d.STATUS IN ('6800', '7000'))    AS itens_picking
+    FROM default_pickpack.ppk_olpn_detail d
+    WHERE d.ORG_ID = :org AND d.OLPN_ID IN :olpns
+    GROUP BY d.OLPN_ID
+""").bindparams(bindparam('olpns', expanding=True))
+
 SHORTAGE_TOTAL = 'Shortage total (a gente roda)'
 SHORTAGE_INVENTARIO = 'Inventário (item picked/picking)'
 SHORTAGE_PARCIAL = 'Shortage parcial (sem picking)'
+LOTE_SHORTAGE = 500
 
 
-def classifica_carton(linhas):
-    """Um carton com shortage: algum item picked/picking -> Inventário; todas as peças cortadas -> total."""
-    num = lambda c: pd.to_numeric(linhas[c], errors='coerce').fillna(0)  # noqa: E731
-    teve_picking = (num('PICKED_QUANTITY') > 0).any() or linhas['STATUS'].astype(str).str.strip().isin(STATUS_PICKING).any()
-    if teve_picking:
-        return SHORTAGE_INVENTARIO
-    if num('INITIAL_QUANTITY').sum() > 0 and num('SHORTED_QUANTITY').sum() >= num('INITIAL_QUANTITY').sum():
-        return SHORTAGE_TOTAL
-    return SHORTAGE_PARCIAL
+def classifica_cartons(t):
+    """Por carton (totais): algum item separado ou em Picking/Picked -> Inventário; nada separado e tudo cortado
+    -> total; senão parcial."""
+    num = lambda c: pd.to_numeric(t[c], errors='coerce').fillna(0)  # noqa: E731
+    inventario = (num('separado') > 0) | (num('itens_picking') > 0)
+    total = (num('inicial') > 0) & (num('cortado') >= num('inicial'))
+    r = pd.Series(SHORTAGE_PARCIAL, index=t.index, dtype=object)
+    r[total] = SHORTAGE_TOTAL
+    r[inventario] = SHORTAGE_INVENTARIO
+    return r
 
 
 def shortage_olpn(conn, orders):
@@ -366,17 +376,27 @@ def shortage_olpn(conn, orders):
     orders = sorted({str(o) for o in orders if o})
     if not orders:
         return {}
-    d = pd.read_sql(SQL_SHORTAGE_OLPN, conn, params={'org': ORG, 'orders': orders})
-    if d.empty:
+    partes = [pd.read_sql(SQL_SHORTAGE_CARTONS, conn, params={'org': ORG, 'orders': orders[i:i + LOTE_SHORTAGE]})
+              for i in range(0, len(orders), LOTE_SHORTAGE)]
+    cartons = pd.concat(partes, ignore_index=True).dropna(subset=['OLPN_ID'])
+    if cartons.empty:
         return {}
-    d['Order'] = d['ORDER_ID'].astype(str).where(d['ORDER_ID'].astype(str).isin(orders), d['ORIGINAL_ORDER_ID'].astype(str))
-    por_carton = d.groupby(['Order', 'OLPN_ID']).apply(classifica_carton, include_groups=False).rename('r').reset_index()
-    resultado = {}
-    for order, r in por_carton.groupby('Order')['r']:
-        r = set(r)
-        resultado[order] = (SHORTAGE_INVENTARIO if SHORTAGE_INVENTARIO in r
-                            else SHORTAGE_TOTAL if r == {SHORTAGE_TOTAL} else SHORTAGE_PARCIAL)
-    return resultado
+    cartons = cartons.assign(ORDER_ID=cartons['ORDER_ID'].astype(str), OLPN_ID=cartons['OLPN_ID'].astype(str))
+    olpns = sorted(cartons['OLPN_ID'].unique())
+    totais = pd.concat([pd.read_sql(SQL_SHORTAGE_TOTAIS, conn, params={'org': ORG, 'olpns': olpns[i:i + 900]})
+                        for i in range(0, len(olpns), 900)], ignore_index=True)
+    if totais.empty:
+        return {}
+    totais = totais.assign(OLPN_ID=totais['OLPN_ID'].astype(str))
+    totais['r'] = classifica_cartons(totais)
+    m = cartons.drop_duplicates().merge(totais[['OLPN_ID', 'r']], on='OLPN_ID', how='inner')
+    g = m.groupby('ORDER_ID')['r']
+    tem_inv = g.apply(lambda s: (s == SHORTAGE_INVENTARIO).any())
+    so_total = g.apply(lambda s: (s == SHORTAGE_TOTAL).all())
+    res = pd.Series(SHORTAGE_PARCIAL, index=tem_inv.index, dtype=object)
+    res[so_total] = SHORTAGE_TOTAL
+    res[tem_inv] = SHORTAGE_INVENTARIO
+    return res.to_dict()
 
 
 # ---------------------------------------------------------------- 7. alocações da order (só para consulta; ex.: Ready for CM)

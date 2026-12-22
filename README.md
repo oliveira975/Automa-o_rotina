@@ -105,7 +105,9 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 
 **Shortage no carton (coluna Shortage OLPN, só informativa, nas três abas).** Nas linhas Shortage e Released, o app
 olha os cartons (OLPN) da order que tiveram shortage (`ppk_olpn_detail` com `SHORTED_QUANTITY` > 0, ou o
-`SHORTED_OLPN_ID` da linha da order) e as linhas (itens) deles:
+`SHORTED_OLPN_ID` da linha da order) e as linhas (itens) deles. São duas consultas leves, em lotes de 500 orders:
+primeiro só os cartons com shortage (pela order, com UNION), depois os totais de cada carton já somados no banco
+(uma linha por carton, não uma por item), com limite de 1 min por consulta.
 
 | Resultado | Quando |
 |---|---|
