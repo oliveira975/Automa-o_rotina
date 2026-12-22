@@ -39,7 +39,7 @@ Copie o `.env.example` para `.env` e preencha. O `.env` **nunca** vai para o git
 | `DB_USER`, `DB_PASS` | Usuário e senha do MySQL do Manhattan. Use um usuário só com `SELECT`. |
 | `DB_HOST` | Endereço do servidor MySQL (obrigatório). |
 | `DB_PORT` | Porta (padrão 3306). |
-| `DB_SSL_CA` | Certificado SSL. Sem a variável, usa `azure-mysql-ca.pem`; vazia (`DB_SSL_CA=`), conecta sem SSL (banco local de teste). |
+| `DB_SSL_CA` | Certificado SSL. Sem a variável, usa o `azure-mysql-ca.pem` da pasta do projeto; vazia (`DB_SSL_CA=`), conecta sem SSL (banco local de teste). Escreva **sem aspas** (`DB_SSL_CA=C:/certificados/azure-mysql-ca.pem`); caminho relativo vale a partir da pasta do projeto. O app também tira aspas que sobrarem e aceita `\` ou `/`; se o arquivo não existir, avisa qual caminho procurou. Evite `""...""`: o dotenv não entende e ignora a linha. |
 
 O certificado da Azure (`azure-mysql-ca.pem`) fica na pasta do projeto e também não vai para o git.
 

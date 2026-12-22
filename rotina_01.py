@@ -15,7 +15,8 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  #
 
 st.set_page_config(page_title="Rotina V330", layout="wide", initial_sidebar_state="collapsed")
 
-PLANILHA_PADRAO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Base Justificativa peças.xlsx")
+PASTA_PROJETO = os.path.dirname(os.path.abspath(__file__))
+PLANILHA_PADRAO = os.path.join(PASTA_PROJETO, "Base Justificativa peças.xlsx")
 COLUNAS_OBRIGATORIAS = ['Order', 'SLA', 'Status', 'Detalhe_Analise', 'Justificativa', 'Responsavel', 'Peças']
 
 
@@ -37,10 +38,35 @@ def separa_por_sla(export):
     return export[eh_b2c].copy(), export[eh_persona].copy(), export[~eh_b2c & ~eh_persona].copy()
 
 
+def caminho_ssl(valor):
+    """O certificado SSL do DB_SSL_CA, do jeito que vier no .env: sem a variável, o azure-mysql-ca.pem da pasta do
+    projeto; vazia, sem SSL (None). Tira aspas e espaços sobrando, aceita \\ ou /, %VARIAVEL% e ~, e caminho relativo
+    vale a partir da pasta do projeto (não da pasta de onde o Streamlit foi aberto)."""
+    if valor is None:
+        valor = "azure-mysql-ca.pem"
+    # entre aspas duplas o dotenv lê o \a, \n, \t... de "C:\AppData\novo\tmp" como caracteres de controle:
+    # um caminho nunca tem esses caracteres, então volta para a barra e a letra
+    v = valor.translate({7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r"}).strip()
+    while len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    v = v.strip("\"'").strip()
+    if not v:
+        return None
+    v = os.path.expanduser(os.path.expandvars(v))
+    if not os.path.isabs(v):
+        v = os.path.join(PASTA_PROJETO, v)
+    v = os.path.normpath(v)
+    if not os.path.isfile(v):
+        raise FileNotFoundError(
+            f"Certificado SSL não encontrado: {v}. Confira o DB_SSL_CA do .env: sem aspas, por exemplo "
+            "DB_SSL_CA=azure-mysql-ca.pem (arquivo na pasta do projeto) ou DB_SSL_CA=C:/pasta/azure-mysql-ca.pem")
+    return v
+
+
 @st.cache_resource
 def engine():
     # DB_SSL_CA: sem a variável usa o certificado da Azure; vazia conecta sem SSL (banco local de teste)
-    ssl_ca = os.environ.get("DB_SSL_CA", "azure-mysql-ca.pem")
+    ssl_ca = caminho_ssl(os.environ.get("DB_SSL_CA"))
     args = {"use_pure": True, "auth_plugin": "mysql_native_password"}
     if ssl_ca:
         args["ssl_ca"] = ssl_ca
