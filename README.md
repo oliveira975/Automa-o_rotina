@@ -67,6 +67,10 @@ No **B2B** mudam:
 - Nos Packed do B2B entram as colunas **Data Picked** (fim da última tarefa PICK/PACK concluída), **Data NF Banco**
   (`NF_ISSUE_DATE` das notas da order original) e **Tempo Picked → NF** (sem sinal, como na query da linha do tempo).
   Se a consulta falhar, a tela avisa e as colunas ficam vazias.
+- Nas linhas **Packing** do B2B, a coluna **Análise** recebe o **local atual dos cartons** da order:
+  `CURRENT_LOCATION_ID` e `CURRENT_LOCATION_TYPE` da `ppk_olpn`, ligada pela order, sem os cartons cancelados. Por
+  exemplo, *AUD-01 (PACK STATION)*; com vários cartons, os locais distintos juntos por " / "; carton sem local =
+  *Sem local*; order sem carton no banco = *Sem OLPN no banco*.
 
 Colunas usadas:
 
@@ -147,24 +151,31 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
-- **Consultar orders:** cinco abas, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula
-  ou espaço) **ou um arquivo** (Excel/CSV pela coluna *Order*, ou a primeira coluna; ou TXT), o seu botão
-  **Consultar** e o seu **Baixar Excel**. Até 30.000 orders: acima de 500, o app consulta **em lotes de 500** (barra
-  de andamento) e junta os resultados numa tabela só; cada lote fica em cache por 10 min, então repetir a consulta não
-  vai ao banco de novo. Tudo só leitura; lote ou consulta que falhar vira aviso e o resto segue.
-  - **Consulta B2B:** `sql/consulta_b2b_deliveries.sql` (Consulta1), uma linha por carton, com o **IF do B2B**
-    (`packed.formula_b2b`) em cada carton, e um resumo por order.
-  - **Consulta B2C:** `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), uma linha por order, com o **IF do B2C**
-    (`packed.formula`) calculado nos cartons das deliveries, como nas justificativas (com a Criteria B2C_LABEL).
-  - **Cliente:** `sql/cliente_order.sql`, uma linha por order com **Cliente**, SLA e Canal (as mesmas regras da
-    Consulta B2B, que cobrem B2C e B2B) e os campos de onde saem (tipo da order, referência, nome do destino, bill
-    to, UF, cidade, ship via, franquia); e o quadro *Orders por cliente*.
-  - **Rastreio:** `sql/rastreio_order.sql`, as etapas desde a liberação e o passo a passo do activity tracking.
-  - **Dados das justificativas:** o que a planilha diz da order (aba, status, justificativa, responsável) e o que o
-    banco tem nas consultas das regras: tarefa aberta mais recente (PICK/PACK ou PACK), alocações no Work
-    Allocation e no inventário (onde aparece o *Ready for CM*), cliente, Sem Marketplace, Shortage OLPN, picked → NF
-    e Criteria da order; com o detalhe de tarefas, alocações e cartons.
-  - Order que o banco não tem sai como *Não achado no banco*.
+- **Consultar orders:** **não depende da planilha**: abre e consulta mesmo sem planilha nenhuma. Uma aba para cada
+  consulta, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula ou espaço) **ou um
+  arquivo** (Excel/CSV pela coluna *Order*, ou a primeira coluna; ou TXT), o seu botão **Consultar** e o seu **Baixar
+  Excel**. Até 30.000 orders: acima de 500, o app consulta **em lotes de 500** (barra de andamento) e junta os
+  resultados numa tabela só; cada lote fica em cache por 10 min. Tudo só leitura; lote ou consulta que falhar vira
+  aviso e o resto segue. Cada aba mostra uma tabela por order e o detalhe:
+
+  | Aba | O que traz |
+  |---|---|
+  | Consulta B2B | `sql/consulta_b2b_deliveries.sql` (Consulta1), por carton, com o **IF do B2B**; resumo por order |
+  | Consulta B2C | `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), por order, com o **IF do B2C** |
+  | Packed | os cartons das deliveries com **os dois IFs**; por order, a **Análise** do IF que vale para ela (B2C para os clientes Ecom: Meli, Magalu, Netshoes, Centauro, Dafiti, Ecom Regular/Persona, SAC; B2B para o resto), status, NF, PIN e Criteria da order |
+  | Packing B2B | o **local atual** (current location) dos cartons da order, que é a Análise das linhas Packing do B2B |
+  | Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
+  | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated |
+  | Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
+  | Alocações (RFCM) | os status no Work Allocation e no inventário, e se tem *Ready for CM* |
+  | Shortage OLPN | os cartons com shortage (totais por carton) e o resultado por order |
+  | Picked → NF | fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois |
+  | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
+  | Rastreio | `sql/rastreio_order.sql`: as etapas desde a liberação e o passo a passo do activity tracking |
+
+  Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
+- A planilha (upload ou a da pasta) só é lida nas páginas de tabela e de agrupamentos, e as regras ficam em cache
+  por 10 min: trocar de página não refaz. A planilha enviada vale para todas as páginas até clicar **Usar a da pasta**.
 
 ## Estrutura do projeto
 
@@ -172,7 +183,7 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 rotina_01.py      o app: lê a planilha, aplica as regras e monta as telas
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
-consultas.py      a aba Consultar orders: roda os arquivos da pasta sql/ para as orders coladas e aplica os dois IFs
+consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
 sql/consulta_b2b_deliveries.sql  Consulta B2B (Consulta1), uma linha por carton
 sql/consulta_b2c_linha_tempo.sql Consulta B2C, a linha do tempo da order
 sql/cliente_order.sql            Cliente, SLA e Canal de cada order

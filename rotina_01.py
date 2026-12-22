@@ -1,5 +1,6 @@
 import io
 import os
+import re
 from contextlib import nullcontext
 import pandas as pd
 import streamlit as st
@@ -25,42 +26,16 @@ def ler_planilha(conteudo):
     return e.loc[:, ~e.columns.astype(str).str.startswith('Unnamed')]
 
 
-# planilha de entrada: a enviada pelo upload; sem upload, a da pasta do projeto (se existir)
-enviada = st.file_uploader("Planilha de entrada (.xlsx, aba Export)", type=["xlsx"], key="planilha")
-if enviada is not None:
-    conteudo, origem = enviada.getvalue(), enviada.name
-elif os.path.exists(PLANILHA_PADRAO):
-    with open(PLANILHA_PADRAO, "rb") as f:
-        conteudo, origem = f.read(), f"{os.path.basename(PLANILHA_PADRAO)} (da pasta do projeto)"
-else:
-    st.info("Envie a planilha para começar.")
-    st.stop()
+def separa_por_sla(export):
+    """A aba Export traz tudo junto: separa pelo SLA em
+      B2C          = ECOM PURE / ECOM PP / SAC (é o que a rotina trabalha)
+      ECOM PERSONA = ECOM PERSONA (vazia, só com o cabeçalho, se a planilha não tiver nenhuma)
+      B2B          = todo o resto"""
+    sla = export['SLA'].astype(str).str.strip().str.upper()
+    eh_b2c = sla.isin(['ECOM PURE', 'ECOM PP', 'SAC'])
+    eh_persona = sla == 'ECOM PERSONA'
+    return export[eh_b2c].copy(), export[eh_persona].copy(), export[~eh_b2c & ~eh_persona].copy()
 
-try:
-    export = ler_planilha(conteudo)
-except ValueError as e:   # o openpyxl/pandas dá ValueError quando falta a aba
-    st.error(f'Não consegui ler a aba "Export" de {origem}: {e}')
-    st.stop()
-except Exception as e:  # noqa: BLE001
-    st.error(f"Não consegui abrir {origem} como planilha do Excel: {e}")
-    st.stop()
-faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in export.columns]
-if faltando:
-    st.error(f"A aba Export de {origem} não tem as colunas: {', '.join(faltando)}")
-    st.stop()
-st.caption(f"Planilha: **{origem}** · {len(export)} linhas")
-# a aba Export traz tudo junto: separa pelo SLA em
-#   B2C          = ECOM PURE / ECOM PP / SAC (é o que a rotina trabalha)
-#   ECOM PERSONA = ECOM PERSONA (vazia, só com o cabeçalho, se a planilha não tiver nenhuma)
-#   B2B          = todo o resto
-_sla = export['SLA'].astype(str).str.strip().str.upper()
-_eh_b2c = _sla.isin(['ECOM PURE', 'ECOM PP', 'SAC'])
-_eh_persona = _sla == 'ECOM PERSONA'
-df = export[_eh_b2c].copy()
-ECOM_PERSONA = export[_eh_persona].copy()
-B2B = export[~_eh_b2c & ~_eh_persona].copy()
-
-print(f"B2C: {len(df)} | ECOM PERSONA: {len(ECOM_PERSONA)} | B2B: {len(B2B)}")
 
 @st.cache_resource
 def engine():
@@ -116,6 +91,16 @@ def consulta_shortage_olpn(orders):
 
 
 @st.cache_data(ttl=600)
+def consulta_local_olpn(orders):
+    """({Order: local atual dos cartons}, erro ou None)."""
+    try:
+        with engine().connect() as conn:
+            return packed.local_por_order(packed.locais_olpn(conn, orders)), None
+    except Exception as e:  # noqa: BLE001
+        return {}, f"Local da OLPN: {e}"
+
+
+@st.cache_data(ttl=600)
 def consulta_picked_nf(orders):
     """(Data Picked / Data NF Banco / Tempo Picked → NF por order, erro ou None)."""
     try:
@@ -138,11 +123,13 @@ def nova_coluna(df, nome, mascara=None, valores=None):
         df.loc[mascara, nome] = v.astype(object).where(v.notna(), None).to_numpy(dtype=object)
 
 
-def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False):
+def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False, com_local_packing=False):
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
     just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula; com_picked_nf traz o tempo picked -> NF).
+    com_local_packing (B2B) põe na Análise das linhas Packing o local atual dos cartons (OLPN).
     Devolve (tabela, erro do activity tracking ou do picked -> NF, ou None)."""
     df = df.copy()
+    tem_data_nf = 'Data NF' in df.columns
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
 
     allocated = df.loc[df['Status'] == 'Allocated', 'Order'].unique().tolist()
@@ -199,7 +186,7 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
         return vazio() & (df['Status'] == 'Packed')
 
     # 1. Data NF vazia = Sem nota (só se a planilha tiver a coluna; sem ela, todos virariam "Sem nota")
-    if TEM_DATA_NF:
+    if tem_data_nf:
         df.loc[packed_vazio() & df['Data NF'].isna(), ['Justificativa','Responsavel']] = ['Sem nota', 'Adidas']
 
     # 2. carton com 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h = Sem Marketplace
@@ -209,7 +196,7 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
            ['Justificativa','Responsavel']] = ['Sem Marketplace', 'Adidas']
 
     # 3. ficou mais de 1 h Packed sem NF (Data NF - packed > 1 h) e 1 peça = Impacto de nota
-    if TEM_DATA_NF and 'packed' in df.columns:
+    if tem_data_nf and 'packed' in df.columns:
         horas = (df['Data NF'] - df['packed']).dt.total_seconds() / 3600   # tempo em Packed esperando a NF
         df.loc[packed_vazio() & (horas > 1) & (df['Peças'] == 1), ['Justificativa','Responsavel']] = ['Impacto de nota', 'Adidas']
 
@@ -230,6 +217,15 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
     nova_coluna(df, 'Shortage OLPN', eh_short, df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton'))
     erro_criteria = erro_criteria or erro_short
 
+    # (B2B) Packing: o local atual dos cartons (CURRENT_LOCATION da OLPN, pela order) vai para a Análise
+    if com_local_packing:
+        eh_packing = df['Status'] == 'Packing'
+        if eh_packing.any():
+            local, erro_local = consulta_local_olpn(tuple(sorted(df.loc[eh_packing, 'Order'].unique())))
+            falta = packed.SEM_OLPN if erro_local is None else 'Local da OLPN não consultado (erro)'
+            df.loc[eh_packing, 'Análise'] = df.loc[eh_packing, 'Order'].map(local).fillna(falta).to_numpy(dtype=object)
+            erro_criteria = erro_criteria or erro_local
+
     # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
     if com_picked_nf:
         eh_packed = df['Status'] == 'Packed'
@@ -241,11 +237,54 @@ def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picke
     return df, erro_criteria
 
 
-TEM_DATA_NF = 'Data NF' in export.columns
-df, ERRO_CRITERIA = aplicar_regras(df)
-ECOM_PERSONA, ERRO_CRITERIA_PERSONA = aplicar_regras(ECOM_PERSONA)
-B2B, ERRO_CRITERIA_B2B = aplicar_regras(B2B, PACK_AUDITORIA, packed.formula_b2b, com_picked_nf=True)
-ERRO_CRITERIA = ERRO_CRITERIA or ERRO_CRITERIA_PERSONA or ERRO_CRITERIA_B2B
+@st.cache_data(ttl=600, show_spinner="Aplicando as regras...")
+def processar(conteudo):
+    """Lê a planilha (bytes) e aplica as regras nas três abas. Fica em cache por 10 min (o mesmo tempo das
+    consultas): trocar de página ou mexer nos filtros não refaz. Devolve {aba: tabela}, se tem Data NF, erro."""
+    export = ler_planilha(conteudo)
+    faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in export.columns]
+    if faltando:
+        raise ValueError(f"a aba Export não tem as colunas: {', '.join(faltando)}")
+    b2c, persona, b2b = separa_por_sla(export)
+    b2c, e1 = aplicar_regras(b2c)
+    persona, e2 = aplicar_regras(persona)
+    b2b, e3 = aplicar_regras(b2b, PACK_AUDITORIA, packed.formula_b2b, com_picked_nf=True, com_local_packing=True)
+    return {"B2C": b2c, "ECOM PERSONA": persona, "B2B": b2b}, 'Data NF' in export.columns, e1 or e2 or e3
+
+
+def guardar_planilha():
+    """O upload some quando se troca de página: guarda o arquivo na sessão para as outras páginas."""
+    f = st.session_state.get("planilha")
+    if f is not None:
+        st.session_state["planilha_enviada"] = (f.getvalue(), f.name)
+
+
+def planilha():
+    """A planilha das páginas de tabela e agrupamentos: a enviada (guardada na sessão) ou, sem envio, a da pasta
+    do projeto. Devolve (abas, tem Data NF, erro) ou None, depois de mostrar o aviso, se não deu."""
+    st.file_uploader("Planilha de entrada (.xlsx, aba Export)", type=["xlsx"], key="planilha", on_change=guardar_planilha)
+    if "planilha_enviada" in st.session_state:
+        conteudo, origem = st.session_state["planilha_enviada"]
+    elif os.path.exists(PLANILHA_PADRAO):
+        with open(PLANILHA_PADRAO, "rb") as f:
+            conteudo, origem = f.read(), f"{os.path.basename(PLANILHA_PADRAO)} (da pasta do projeto)"
+    else:
+        st.info("Envie a planilha para começar. A página Consultar orders funciona sem planilha.")
+        return None
+    try:
+        abas, tem_data_nf, erro = processar(conteudo)
+    except ValueError as e:   # aba Export ou colunas faltando
+        st.error(f"Não consegui usar {origem}: {e}")
+        return None
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Não consegui abrir {origem} como planilha do Excel: {e}")
+        return None
+    c1, c2 = st.columns([5, 1])
+    c1.caption(f"Planilha: **{origem}** · {sum(len(t) for t in abas.values())} linhas")
+    if "planilha_enviada" in st.session_state and c2.button("Usar a da pasta", key="sem_planilha_enviada"):
+        del st.session_state["planilha_enviada"]
+        st.rerun()
+    return abas, tem_data_nf, erro
 
 
 st.markdown("""
@@ -266,6 +305,10 @@ def limpar_filtros():
 def tabela(chave):
     """Tabela da aba chave (B2C, ECOM PERSONA ou B2B) com filtros na barra lateral (separados por página).
     No Excel, a aba desta página sai filtrada e as outras inteiras."""
+    p = planilha()
+    if p is None:
+        return
+    ABAS, TEM_DATA_NF, ERRO_CRITERIA = p
     dados = ABAS[chave]
     if dados.empty:
         st.info(f"A planilha não tem nenhuma linha {chave}.")
@@ -315,9 +358,6 @@ def tabela(chave):
     st.dataframe(filtrado, width="stretch", height=800, hide_index=True)
 
 
-ABAS = {"B2C": df, "ECOM PERSONA": ECOM_PERSONA, "B2B": B2B}
-
-
 def pagina_tabela():
     tabela("B2C")
 
@@ -360,6 +400,10 @@ def agrupamentos(dados, nome):
 
 
 def pagina_agrupamentos():
+    p = planilha()
+    if p is None:
+        return
+    ABAS = p[0]
     for aba, (nome, dados) in zip(st.tabs(list(ABAS)), ABAS.items()):
         with aba:
             agrupamentos(dados, nome)
@@ -372,13 +416,28 @@ CONSULTAS = {
             consultas.consulta_b2b),
     "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
                             "B2C calculado nos cartons das deliveries.", consultas.consulta_b2c),
+    "packed": ("Packed", "Os cartons das deliveries com os dois IFs (B2C e B2B). Por order, a Análise é a do IF que "
+                         "vale para ela: B2C para os clientes Ecom (Meli, Magalu, Netshoes, Ecom, SAC...), B2B para o "
+                         "resto.", consultas.consulta_packed),
+    "packing_b2b": ("Packing B2B", "O local atual (current location) dos cartons (OLPN) da order: é o que vai na "
+                                   "coluna Análise das linhas Packing da Tabela B2B.", consultas.consulta_packing_b2b),
+    "marketplace": ("Marketplace", "Os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra Sem "
+                                   "Marketplace: 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h.",
+                    consultas.consulta_marketplace),
+    "pickpack": ("Pick/Pack", "As tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do "
+                              "Allocated.", consultas.consulta_pickpack),
+    "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
+                                        "última atividade e a última Criteria.", consultas.consulta_atividades),
+    "alocacoes": ("Alocações (RFCM)", "Os status nas tabelas de alocação (Work Allocation e inventário), onde aparece "
+                                      "o Ready for CM.", consultas.consulta_alocacoes),
+    "shortage": ("Shortage OLPN", "Os cartons com shortage (totais por carton) e o resultado por order: total (a gente "
+                                  "roda), inventário (item picked/picking) ou parcial.", consultas.consulta_shortage),
+    "picked_nf": ("Picked → NF", "Fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois.",
+                  consultas.consulta_picked_nf),
     "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
                            "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consultas.consulta_cliente),
     "rastreio": ("Rastreio", "As etapas desde a liberação, as horas paradas e o passo a passo do activity tracking "
                              "(sql/rastreio_order.sql).", consultas.consulta_rastreio),
-    "justificativas": ("Dados das justificativas", "O que a planilha diz da order e o que o banco tem nas consultas "
-                       "das regras: tarefas PICK/PACK e PACK, alocações (Ready for CM), cliente, Sem Marketplace, "
-                       "shortage no carton, picked → NF e Criteria.", consultas.consulta_justificativas),
 }
 
 
@@ -407,23 +466,15 @@ def roda_consulta(chave, orders):
     return consultas.juntar(resultados)
 
 
-def na_planilha(orders):
-    """Aba, Status, Justificativa e Responsável que a rotina deu para cada order na planilha carregada."""
-    linhas = [t.assign(Aba=nome)[['Order', 'Aba', 'Status', 'Justificativa', 'Responsavel']]
-              for nome, t in ABAS.items() if not t.empty]
-    p = pd.concat(linhas, ignore_index=True).drop_duplicates('Order') if linhas else pd.DataFrame(columns=['Order'])
-    p = p.rename(columns={'Status': 'Status planilha', 'Responsavel': 'Responsável'})
-    return pd.DataFrame({'Order': [str(o) for o in orders]}).merge(p, on='Order', how='left')
-
-
 @st.cache_data(ttl=600, show_spinner="Montando o Excel...")
-def excel_consulta(chave, orders, planilha, _tabelas):
-    """O Excel da consulta, montado uma vez por consulta (chave + orders + planilha carregada) e guardado: mexer na
-    tela não refaz. _tabelas não entra na chave do cache (o sublinhado avisa o Streamlit)."""
+def excel_consulta(chave, orders, _tabelas):
+    """O Excel da consulta, montado uma vez por consulta (chave + orders) e guardado: mexer na tela não refaz.
+    _tabelas não entra na chave do cache (o sublinhado avisa o Streamlit)."""
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         for nome, d in _tabelas.items():
-            d.to_excel(w, sheet_name=nome[:31], index=False)
+            # o Excel não aceita \ / ? * [ ] : no nome da aba, nem mais de 31 caracteres
+            d.to_excel(w, sheet_name=re.sub(r'[\\/?*\[\]:]', '-', nome)[:31], index=False)
     return buf.getvalue()
 
 
@@ -453,14 +504,11 @@ def bloco_consulta(chave):
     for nome, erro in r["erros"].items():
         st.warning(f"{nome} não respondeu: {erro}")
     tabelas = dict(r["tabelas"])
-    if chave == "justificativas" and "Dados das justificativas" in tabelas:
-        tabelas["Dados das justificativas"] = na_planilha(orders).merge(tabelas["Dados das justificativas"],
-                                                                        on="Order", how="left")
     if not tabelas:
         return
     lotes = len(consultas.em_lotes(orders))
     st.caption(f"{len(orders)} order(s) consultada(s)" + (f", em {lotes} lotes de até {consultas.TAMANHO_LOTE}." if lotes > 1 else "."))
-    st.download_button(f"Baixar Excel ({titulo})", excel_consulta(chave, orders, origem, tabelas), key=f"xls_{chave}",
+    st.download_button(f"Baixar Excel ({titulo})", excel_consulta(chave, orders, tabelas), key=f"xls_{chave}",
                        file_name=f"{titulo.replace(' ', '_')}_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     for nome, d in tabelas.items():
@@ -473,6 +521,7 @@ def bloco_consulta(chave):
 
 def pagina_consulta():
     st.subheader("Consultar orders")
+    st.caption("Não depende da planilha: cada aba consulta o banco direto, com a sua caixa de orders. Só leitura.")
     for aba, chave in zip(st.tabs([CONSULTAS[c][0] for c in CONSULTAS]), CONSULTAS):
         with aba:
             bloco_consulta(chave)

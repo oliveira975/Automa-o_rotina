@@ -370,33 +370,47 @@ def classifica_cartons(t):
     return r
 
 
-def shortage_olpn(conn, orders):
-    """{Order: resultado}. Com vários cartons: Inventário se algum for Inventário; total se todos forem total;
-    senão parcial. Order sem carton com shortage fica de fora."""
+def shortage_cartons(conn, orders):
+    """Os cartons com shortage das orders, com os totais (inicial, separado, cortado, itens em picking) e o
+    resultado de cada carton (coluna Resultado). Vazio se nenhuma order tem carton com shortage."""
+    cols = ['Order', 'Carton', 'inicial', 'separado', 'cortado', 'itens_picking', 'Resultado']
     orders = sorted({str(o) for o in orders if o})
     if not orders:
-        return {}
+        return pd.DataFrame(columns=cols)
     partes = [pd.read_sql(SQL_SHORTAGE_CARTONS, conn, params={'org': ORG, 'orders': orders[i:i + LOTE_SHORTAGE]})
               for i in range(0, len(orders), LOTE_SHORTAGE)]
     cartons = pd.concat(partes, ignore_index=True).dropna(subset=['OLPN_ID'])
     if cartons.empty:
-        return {}
+        return pd.DataFrame(columns=cols)
     cartons = cartons.assign(ORDER_ID=cartons['ORDER_ID'].astype(str), OLPN_ID=cartons['OLPN_ID'].astype(str))
     olpns = sorted(cartons['OLPN_ID'].unique())
     totais = pd.concat([pd.read_sql(SQL_SHORTAGE_TOTAIS, conn, params={'org': ORG, 'olpns': olpns[i:i + 900]})
                         for i in range(0, len(olpns), 900)], ignore_index=True)
     if totais.empty:
-        return {}
+        return pd.DataFrame(columns=cols)
     totais = totais.assign(OLPN_ID=totais['OLPN_ID'].astype(str))
-    totais['r'] = classifica_cartons(totais)
-    m = cartons.drop_duplicates().merge(totais[['OLPN_ID', 'r']], on='OLPN_ID', how='inner')
-    g = m.groupby('ORDER_ID')['r']
+    totais['Resultado'] = classifica_cartons(totais)
+    m = cartons.drop_duplicates().merge(totais, on='OLPN_ID', how='inner')
+    return m.rename(columns={'ORDER_ID': 'Order', 'OLPN_ID': 'Carton'})[cols]
+
+
+def shortage_por_order(m):
+    """{Order: resultado} a partir de shortage_cartons. Com vários cartons: Inventário se algum for Inventário;
+    total se todos forem total; senão parcial."""
+    if m.empty:
+        return {}
+    g = m.groupby('Order')['Resultado']
     tem_inv = g.apply(lambda s: (s == SHORTAGE_INVENTARIO).any())
     so_total = g.apply(lambda s: (s == SHORTAGE_TOTAL).all())
     res = pd.Series(SHORTAGE_PARCIAL, index=tem_inv.index, dtype=object)
     res[so_total] = SHORTAGE_TOTAL
     res[tem_inv] = SHORTAGE_INVENTARIO
     return res.to_dict()
+
+
+def shortage_olpn(conn, orders):
+    """{Order: resultado do shortage no carton}. Order sem carton com shortage fica de fora."""
+    return shortage_por_order(shortage_cartons(conn, orders))
 
 
 # ---------------------------------------------------------------- 7. alocações da order (só para consulta; ex.: Ready for CM)
@@ -430,3 +444,70 @@ def alocacoes(conn, orders):
     a = pd.read_sql(SQL_ALOCACOES, conn, params={'org': ORG, 'orders': orders})
     a['Order'] = a['ORDER_ID'].astype(str).where(a['ORDER_ID'].astype(str).isin(orders), a['ORIGINAL_ORDER_ID'].astype(str))
     return a[['Order', 'Tabela', 'Status', 'Descricao', 'Linhas', 'Atualizada', 'ORDER_ID']]
+
+
+# ---------------------------------------------------------------- 8. activity tracking da order (só para consulta)
+# Cada leitura, movimento e mudança de status das orders nos últimos dias, em horário de Brasília. Limite de 1 min.
+SQL_ATIVIDADES = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ a.ORDER_ID AS `Order`,
+           DATE_SUB(a.ACTIVITY_DATE_TIME, INTERVAL 3 HOUR) AS `Quando`,
+           a.TRANSACTION_TYPE_ID AS `Transação`, a.CRITERIA_ID AS `Criteria`,
+           a.OLD_STATUS AS `Status antes`, a.NEW_STATUS AS `Status depois`, a.CONTAINER_ID AS `Container`,
+           a.SOURCE_LOCATION_ID AS `De`, a.TARGET_LOCATION_ID AS `Para`, a.USER_ID AS `Usuário`, a.TASK_ID AS `Tarefa`
+    FROM default_task.tsk_activity_tracking a
+    WHERE a.ORG_ID = :org AND a.ORDER_ID IN :orders AND a.ACTIVITY_DATE_TIME >= :desde
+    ORDER BY a.ORDER_ID, a.ACTIVITY_DATE_TIME
+""").bindparams(bindparam('orders', expanding=True))
+
+
+def atividades(conn, orders, dias=7):
+    """O activity tracking das orders nos últimos dias, uma linha por atividade."""
+    orders = sorted({str(o) for o in orders if o})
+    if not orders:
+        return pd.DataFrame()
+    desde = (pd.Timestamp.now('UTC').tz_localize(None) - pd.Timedelta(days=dias)).to_pydatetime().replace(microsecond=0)
+    a = pd.read_sql(SQL_ATIVIDADES, conn, params={'org': ORG, 'orders': orders, 'desde': desde})
+    return a.assign(Order=a['Order'].astype(str))
+
+
+# ---------------------------------------------------------------- 9. local atual da OLPN (Packing do B2B)
+# Os cartons (OLPN) da order, pela ORDER_ID, sem os cancelados, com o local onde estão agora (CURRENT_LOCATION_ID e
+# CURRENT_LOCATION_TYPE da ppk_olpn). No B2B o local vai para a coluna Análise das linhas Packing.
+SQL_LOCAL_OLPN = text("""
+    SELECT olpn.ORDER_ID, olpn.OLPN_ID, olpn.STATUS, olpn.CURRENT_LOCATION_ID, olpn.CURRENT_LOCATION_TYPE,
+           olpn.LAST_LOCATION_ID, olpn.UPDATED_TIMESTAMP
+    FROM default_pickpack.ppk_olpn olpn
+    WHERE olpn.ORG_ID = :org AND olpn.ORDER_ID IN :orders AND olpn.STATUS <> '9000'
+""").bindparams(bindparam('orders', expanding=True))
+SEM_LOCAL = 'Sem local'
+SEM_OLPN = 'Sem OLPN no banco'
+
+
+def locais_olpn(conn, orders):
+    """Uma linha por carton das orders: status, local atual, tipo do local, último local e quando mudou (Brasília)."""
+    cols = ['Order', 'Carton', 'Status Carton', 'Local atual', 'Tipo do local', 'Último local', 'Atualizado']
+    orders = sorted({str(o) for o in orders if o})
+    if not orders:
+        return pd.DataFrame(columns=cols)
+    d = pd.concat([pd.read_sql(SQL_LOCAL_OLPN, conn, params={'org': ORG, 'orders': orders[i:i + 900]})
+                   for i in range(0, len(orders), 900)], ignore_index=True)
+    txt = lambda s: s.fillna('').astype(str).str.strip()  # noqa: E731
+    return pd.DataFrame({
+        'Order': d['ORDER_ID'].astype(str),
+        'Carton': txt(d['OLPN_ID']),
+        'Status Carton': txt(d['STATUS']).map(lambda v: STATUS_CARTON.get(v, v)),
+        'Local atual': txt(d['CURRENT_LOCATION_ID']),
+        'Tipo do local': txt(d['CURRENT_LOCATION_TYPE']),
+        'Último local': txt(d['LAST_LOCATION_ID']),
+        'Atualizado': pd.to_datetime(d['UPDATED_TIMESTAMP']) - pd.Timedelta(hours=3),
+    })[cols]
+
+
+def local_por_order(d):
+    """{Order: local atual dos cartons}: 'LOCAL (tipo)' de cada carton, os distintos juntos por ' / ';
+    carton sem local = 'Sem local'. Order sem carton fica de fora (vira 'Sem OLPN no banco')."""
+    if d.empty:
+        return {}
+    tipo = d['Tipo do local'].where(d['Tipo do local'] == '', ' (' + d['Tipo do local'] + ')')
+    texto = (d['Local atual'] + tipo).where(d['Local atual'] != '', SEM_LOCAL)
+    return texto.groupby(d['Order']).apply(lambda s: ' / '.join(dict.fromkeys(s))).to_dict()
