@@ -1,103 +1,134 @@
 {% extends "base.html" %}
 {% block titulo %}Planilha tratada{% endblock %}
+{% block h1 %}Planilha tratada{% endblock %}
+{% block subtitulo %}
+  {% if p and p.fim and not p.falha %}{{ p.origem }} · {{ '{:,}'.format(p.linhas).replace(',', '.') }} linhas · tratada em {{ '%.1f'|format(p.fim - p.criado) }} s
+  {% elif p and not p.fim %}{{ p.origem }}
+  {% else %}Envie a planilha para aplicar as regras de justificativa.{% endif %}
+{% endblock %}
+{% block acoes %}
+  {% if p and p.fim and not p.falha and aba != 'Agrupamentos' and total %}
+    <a class="botao" href="{{ url_excel }}"><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg> Baixar Excel</a>
+  {% endif %}
+{% endblock %}
 {% block conteudo %}
-{% if p and p.fim and not p.falha %}
-<nav class="abas">
-  {% for a in abas_nomes %}
-    <a href="{{ url_for('planilha', aba=a) }}" class="{{ 'ativa' if a == aba else '' }}">{{ 'Tabela ' + a }}</a>
-  {% endfor %}
-  <a href="{{ url_for('planilha', aba='Agrupamentos') }}" class="{{ 'ativa' if aba == 'Agrupamentos' else '' }}">Agrupamentos</a>
-</nav>
-{% endif %}
 
-<main>
-  {% if mensagem %}<div class="aviso erro">{{ mensagem }}</div>{% endif %}
-
-  <form method="post" action="{{ url_for('enviar_planilha') }}" enctype="multipart/form-data" class="entrada planilha">
-    <label class="arquivo">
-      <span>Planilha de entrada (.xlsx, aba Export)</span>
-      <input type="file" name="planilha" accept=".xlsx" required>
+<details class="cartao envio" {{ 'open' if not p or p.falha else '' }}>
+  <summary>
+    <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+    {{ 'Trocar a planilha' if p and not p.falha else 'Planilha de entrada' }}
+  </summary>
+  <form method="post" action="{{ url_for('enviar_planilha') }}" enctype="multipart/form-data" class="form-planilha">
+    <label class="soltar">
+      <input type="file" name="planilha" accept=".xlsx">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg>
+      <strong>Arraste a planilha ou clique</strong>
+      <small data-padrao=".xlsx com a aba Export">.xlsx com a aba Export</small>
     </label>
-    <div class="acoes">
-      <button type="submit">Enviar e tratar</button>
-      {% if tem_padrao %}<button type="submit" name="padrao" value="1" formnovalidate class="secundario">Usar a da pasta do projeto</button>{% endif %}
+    <div class="acoes-planilha">
+      <button type="submit" class="botao" name="origem" value="envio">Enviar e tratar</button>
+      {% if tem_padrao %}<button type="submit" class="botao secundario" name="origem" value="pasta">Usar a da pasta do projeto</button>{% endif %}
+      {% if tem_teste %}<button type="submit" class="botao fantasma" name="origem" value="teste">Usar a planilha de teste</button>{% endif %}
     </div>
-    {% if p %}<small class="sub">Planilha atual: <strong>{{ p.origem }}</strong>{% if p.fim and not p.falha %} · {{ p.linhas }} linhas · tratada em {{ '%.1f'|format(p.fim - p.criado) }} s{% endif %}</small>{% endif %}
   </form>
+</details>
 
-  {% if not p %}
-    <p class="explicacao">Envie a planilha (ou use a da pasta do projeto) para aplicar as regras e ver as tabelas
-      B2C, ECOM PERSONA e B2B e os agrupamentos. A página Consultar orders funciona sem planilha.</p>
+{% if p and not p.fim %}
+  <section class="cartao andamento" id="andamento" data-url="{{ url_for('andamento_planilha', pid=p.id) }}" data-rotulo="Aba">
+    <div class="andamento-topo"><span class="girando"></span><strong>Aplicando as regras…</strong></div>
+    <div class="barra"><div style="width: {{ (100 * p.feitos / 3)|round }}%"></div></div>
+    <small id="texto-andamento">Aba {{ p.feitos }} de 3 · as regras consultam o banco e podem levar alguns minutos</small>
+  </section>
 
-  {% elif not p.fim %}
-    <section id="andamento" data-url="{{ url_for('andamento_planilha', pid=p.id) }}" data-rotulo="Aba">
-      <p>Aplicando as regras em {{ p.origem }}… (consulta o banco: pode levar alguns minutos)</p>
-      <div class="barra"><div style="width: {{ (100 * p.feitos / 3)|round }}%"></div></div>
-      <p class="sub" id="texto-andamento">Aba {{ p.feitos }} de 3</p>
-    </section>
+{% elif p and p.falha %}
+  <div class="alerta erro"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>{{ p.falha }}</span></div>
 
-  {% elif p.falha %}
-    <div class="aviso erro">{{ p.falha }}</div>
+{% elif p %}
+  {% if not p.tem_nf %}<div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>A planilha não tem a coluna <strong>Data NF</strong>: a regra do Packed sem nota não foi aplicada.</span></div>{% endif %}
+  {% if p.erro %}<div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL, shortage no carton ou local da OLPN). {{ p.erro }}</span></div>{% endif %}
+
+  <nav class="pilulas">
+    {% for a in abas_nomes %}
+      <a href="{{ url_for('planilha', aba=a) }}" class="{{ 'ativa' if a == aba else '' }}">{{ a }} <span>{{ contagens[a] }}</span></a>
+    {% endfor %}
+    <a href="{{ url_for('planilha', aba='Agrupamentos') }}" class="{{ 'ativa' if aba == 'Agrupamentos' else '' }}">Agrupamentos</a>
+  </nav>
+
+  {% if aba == 'Agrupamentos' %}
+    {% for nome_aba, grupos in agrupamentos %}
+      <h2 class="secao">{{ nome_aba }}</h2>
+      {% if not grupos %}<div class="cartao vazio">A planilha não tem nenhuma linha {{ nome_aba }}.</div>{% endif %}
+      <div class="grade">
+        {% for t, html in grupos %}
+          <section class="cartao {{ 'largo' if loop.first else '' }}">
+            <div class="cartao-topo"><div class="cartao-titulo"><h3>{{ t }}</h3></div></div>
+            <div class="rolagem calor">{{ html|safe }}</div>
+          </section>
+        {% endfor %}
+      </div>
+    {% endfor %}
+
+  {% elif total == 0 %}
+    <div class="cartao vazio">A planilha não tem nenhuma linha {{ aba }}.</div>
 
   {% else %}
-    {% if not p.tem_nf %}<div class="aviso">A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.</div>{% endif %}
-    {% if p.erro %}<div class="aviso">Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL,
-      shortage no carton ou local da OLPN). {{ p.erro }}</div>{% endif %}
-
-    {% if aba == 'Agrupamentos' %}
-      {% for nome_aba, grupos in agrupamentos %}
-        <h2>{{ nome_aba }}</h2>
-        {% if not grupos %}<p class="sub">A planilha não tem nenhuma linha {{ nome_aba }}.</p>{% endif %}
-        <div class="grade">
-        {% for titulo, html in grupos %}
-          <div class="bloco {{ 'largo' if loop.first else '' }}">
-            <div class="bloco-topo"><h3>{{ titulo }}</h3></div>
-            <div class="rolagem">{{ html|safe }}</div>
-          </div>
-        {% endfor %}
-        </div>
-      {% endfor %}
-
-    {% elif total == 0 %}
-      <p class="sub">A planilha não tem nenhuma linha {{ aba }}.</p>
-
-    {% else %}
-      <form method="get" class="filtros" id="filtros">
-        <input type="hidden" name="aba" value="{{ aba }}">
-        {% for col, valores, escolhidos in filtros %}
-          <details class="filtro-coluna {{ 'com-filtro' if escolhidos else '' }}">
-            <summary>{{ col }}{% if escolhidos %} ({{ escolhidos|length }}){% endif %}</summary>
-            <div class="opcoes">
-              {% for v in valores %}
-                <label><input type="checkbox" name="f:{{ col }}" value="{{ v }}" {{ 'checked' if v in escolhidos else '' }}> {{ v }}</label>
-              {% endfor %}
-            </div>
-          </details>
-        {% endfor %}
-        {% if mais_colunas %}
-          <details class="filtro-coluna">
-            <summary>Mais colunas…</summary>
-            <div class="opcoes">
-              {% for col in mais_colunas %}
-                <a href="{{ url_for('planilha', aba=aba, col=colunas_extra + [col], **filtros_url) }}">{{ col }}</a>
-              {% endfor %}
-            </div>
-          </details>
-        {% endif %}
-        {% for c in colunas_extra %}<input type="hidden" name="col" value="{{ c }}">{% endfor %}
-        <button type="submit">Filtrar</button>
-        <a class="limpar" href="{{ url_for('planilha', aba=aba) }}">Limpar filtros</a>
-      </form>
-
-      <div class="metricas">
-        <div><span>Linhas</span><strong>{{ linhas }}</strong>{% if linhas != total %}<small>de {{ total }}</small>{% endif %}</div>
-        <div><span>Sem justificativa</span><strong>{{ sem_justificativa }}</strong></div>
-        <div><span>Packed</span><strong>{{ packed }}</strong></div>
-        <a class="botao" href="{{ url_excel }}">Baixar Excel (B2C, ECOM PERSONA e B2B)</a>
+    <div class="indicadores">
+      <div class="indicador">
+        <span>Linhas</span><strong>{{ '{:,}'.format(linhas).replace(',', '.') }}</strong>
+        <small>{% if linhas != total %}de {{ '{:,}'.format(total).replace(',', '.') }} (filtrado){% else %}todas as linhas da aba{% endif %}</small>
       </div>
-      {% set nome = 'Tabela ' + aba %}
-      {% include "_tabela.html" %}
+      <div class="indicador alerta-num">
+        <span>Sem justificativa</span><strong>{{ '{:,}'.format(sem_justificativa).replace(',', '.') }}</strong>
+        <small>{{ ((100 * sem_justificativa / linhas) if linhas else 0)|round|int }}% das linhas</small>
+      </div>
+      <div class="indicador ok-num">
+        <span>Com justificativa</span><strong>{{ '{:,}'.format(linhas - sem_justificativa).replace(',', '.') }}</strong>
+        <small>{{ ((100 * (linhas - sem_justificativa) / linhas) if linhas else 0)|round|int }}% das linhas</small>
+      </div>
+      <div class="indicador">
+        <span>Packed</span><strong>{{ '{:,}'.format(packed).replace(',', '.') }}</strong>
+        <small>{{ ((100 * packed / linhas) if linhas else 0)|round|int }}% das linhas</small>
+      </div>
+    </div>
+
+    <form method="get" class="filtros" id="filtros">
+      <input type="hidden" name="aba" value="{{ aba }}">
+      {% for c in colunas_extra %}<input type="hidden" name="col" value="{{ c }}">{% endfor %}
+      {% for col, valores, escolhidos in filtros %}
+        <details class="filtro-coluna {{ 'com-filtro' if escolhidos else '' }}">
+          <summary>{{ col }}{% if escolhidos %}<b>{{ escolhidos|length }}</b>{% endif %}</summary>
+          <div class="opcoes">
+            <input type="search" class="procura-opcao" placeholder="Procurar valor">
+            {% for v in valores %}
+              <label><input type="checkbox" name="f:{{ col }}" value="{{ v }}" {{ 'checked' if v in escolhidos else '' }}> <span>{{ v }}</span></label>
+            {% endfor %}
+            <button type="submit" class="botao pequeno">Aplicar</button>
+          </div>
+        </details>
+      {% endfor %}
+      {% if mais_colunas %}
+        <details class="filtro-coluna mais">
+          <summary>+ Coluna</summary>
+          <div class="opcoes">
+            {% for col in mais_colunas %}
+              <a href="{{ url_for('planilha', aba=aba, col=colunas_extra + [col], **filtros_url) }}">{{ col }}</a>
+            {% endfor %}
+          </div>
+        </details>
+      {% endif %}
+    </form>
+
+    {% if etiquetas %}
+      <div class="etiquetas">
+        {% for col, v, url in etiquetas %}
+          <a class="etiqueta" href="{{ url }}" title="Tirar este filtro"><span>{{ col }}:</span> {{ v }} <b>×</b></a>
+        {% endfor %}
+        <a class="limpar" href="{{ url_for('planilha', aba=aba) }}">Limpar filtros</a>
+      </div>
     {% endif %}
+
+    {% set nome = 'Tabela ' + aba %}
+    {% include "_tabela.html" %}
   {% endif %}
-</main>
+{% endif %}
 {% endblock %}

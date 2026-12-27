@@ -7,6 +7,8 @@
 *.xls
 *.csv
 *.zip
+# a planilha de teste (dados inventados) pode ir
+!exemplos/planilha_teste.xlsx
 # ambiente Python
 .venv/
 __pycache__/

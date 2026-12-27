@@ -1,4 +1,37 @@
-// Barra de andamento (consulta em lotes ou planilha por aba): pergunta ao servidor a cada segundo e recarrega a página quando a consulta termina.
+// Rotina V330 · Flask: tema, arrastar arquivo, andamento, procurar e ordenar nas tabelas, filtros e mapa de calor.
+
+// Tema claro / escuro (fica guardado no navegador)
+document.getElementById("trocar-tema")?.addEventListener("click", () => {
+  const novo = document.documentElement.dataset.tema === "escuro" ? "claro" : "escuro";
+  document.documentElement.dataset.tema = novo;
+  localStorage.setItem("tema", novo);
+});
+
+// Área de soltar arquivo: mostra o nome escolhido e realça ao arrastar
+document.querySelectorAll(".soltar").forEach((area) => {
+  const input = area.querySelector("input[type=file]");
+  const legenda = area.querySelector("small");
+  const mostra = () => {
+    const f = input.files[0];
+    area.classList.toggle("com-arquivo", !!f);
+    legenda.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB` : legenda.dataset.padrao;
+  };
+  input.addEventListener("change", mostra);
+  ["dragenter", "dragover"].forEach((e) => area.addEventListener(e, () => area.classList.add("arrastando")));
+  ["dragleave", "drop"].forEach((e) => area.addEventListener(e, () => area.classList.remove("arrastando")));
+});
+
+// Enviar planilha sem arquivo: o botão "Enviar e tratar" pede o arquivo; os outros não
+document.querySelector(".form-planilha")?.addEventListener("submit", (ev) => {
+  const input = ev.target.querySelector("input[type=file]");
+  if (ev.submitter?.value === "envio" && !input.files.length) {
+    ev.preventDefault();
+    input.closest(".soltar").classList.add("arrastando");
+    setTimeout(() => input.closest(".soltar").classList.remove("arrastando"), 900);
+  }
+});
+
+// Barra de andamento (consulta em lotes ou planilha por aba): pergunta ao servidor e recarrega quando termina
 const andamento = document.getElementById("andamento");
 if (andamento) {
   const barra = andamento.querySelector(".barra div");
@@ -6,7 +39,7 @@ if (andamento) {
   const pergunta = async () => {
     try {
       const r = await (await fetch(andamento.dataset.url)).json();
-      barra.style.width = `${Math.round((100 * r.feitos) / r.total)}%`;
+      barra.style.width = `${Math.max(4, Math.round((100 * r.feitos) / r.total))}%`;
       texto.textContent = `${andamento.dataset.rotulo || "Lote"} ${r.feitos} de ${r.total}`;
       if (r.fim) return location.reload();
     } catch (e) { /* tenta de novo */ }
@@ -15,10 +48,10 @@ if (andamento) {
   setTimeout(pergunta, 500);
 }
 
-// Filtro de cada tabela: esconde as linhas que não têm o texto digitado (em qualquer coluna).
-document.querySelectorAll(".bloco").forEach((bloco) => {
-  const filtro = bloco.querySelector(".filtro");
-  const tabela = bloco.querySelector("table");
+// Procurar dentro de cada tabela (em qualquer coluna)
+document.querySelectorAll(".tabela-cartao").forEach((cartao) => {
+  const filtro = cartao.querySelector(".filtro");
+  const tabela = cartao.querySelector("table");
   if (!filtro || !tabela) return;
   filtro.addEventListener("input", () => {
     const t = filtro.value.trim().toLowerCase();
@@ -28,8 +61,8 @@ document.querySelectorAll(".bloco").forEach((bloco) => {
   });
 });
 
-// Ordenar clicando no cabeçalho (número como número, data dd/mm ou ISO como texto ordenável).
-document.querySelectorAll("table.tabela").forEach((tabela) => {
+// Ordenar clicando no cabeçalho (número como número; vazios no fim). Não vale nos agrupamentos.
+document.querySelectorAll(".tabela-cartao table.tabela").forEach((tabela) => {
   const ths = tabela.querySelectorAll("thead th");
   ths.forEach((th, i) => {
     th.addEventListener("click", () => {
@@ -42,11 +75,45 @@ document.querySelectorAll("table.tabela").forEach((tabela) => {
       const numerico = linhas.every((tr) => valor(tr) === "" || !isNaN(Number(valor(tr))));
       linhas.sort((a, b) => {
         const x = valor(a), y = valor(b);
-        if (x === "" || y === "") return x === y ? 0 : x === "" ? 1 : -1;   // vazios sempre no fim
+        if (x === "" || y === "") return x === y ? 0 : x === "" ? 1 : -1;
         const c = numerico ? Number(x) - Number(y) : x.localeCompare(y, "pt-BR", { numeric: true });
         return asc ? c : -c;
       });
       corpo.append(...linhas);
     });
+  });
+});
+
+// Filtros: só um aberto por vez, fecha ao clicar fora, e procura de valor dentro da lista
+const filtros = document.querySelectorAll(".filtro-coluna");
+filtros.forEach((d) => d.addEventListener("toggle", () => {
+  if (d.open) filtros.forEach((o) => o !== d && (o.open = false));
+  d.querySelector(".procura-opcao")?.focus();
+}));
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".filtro-coluna")) filtros.forEach((d) => (d.open = false));
+});
+document.querySelectorAll(".procura-opcao").forEach((busca) => {
+  busca.addEventListener("input", () => {
+    const t = busca.value.trim().toLowerCase();
+    busca.parentElement.querySelectorAll("label").forEach((l) => {
+      l.style.display = !t || l.textContent.toLowerCase().includes(t) ? "" : "none";
+    });
+  });
+  busca.addEventListener("keydown", (ev) => ev.key === "Enter" && ev.preventDefault());
+});
+
+// Mapa de calor nos agrupamentos: quanto maior o número, mais forte a cor (sem a linha e a coluna Total)
+document.querySelectorAll(".calor table").forEach((tabela) => {
+  const linhas = [...tabela.querySelectorAll("tbody tr")].slice(0, -1);
+  const celulas = linhas.flatMap((tr) => [...tr.querySelectorAll("td")].slice(0, -1));
+  const max = Math.max(0, ...celulas.map((td) => Number(td.textContent) || 0));
+  if (!max) return;
+  celulas.forEach((td) => {
+    const v = Number(td.textContent) || 0;
+    if (!v) { td.style.color = "var(--texto-3)"; return; }
+    const forca = Math.round(8 + 52 * (v / max));
+    td.style.background = `color-mix(in srgb, var(--marca) ${forca}%, transparent)`;
+    if (forca > 40) td.style.color = "#fff";
   });
 });

@@ -1,4 +1,5 @@
-"""Popula um MySQL LOCAL de teste com as tabelas que o rotina_01.py e o packed.py consultam, a partir das ordens da planilha.
+"""Popula um MySQL LOCAL de teste com as tabelas que os apps consultam, a partir das ordens da planilha real (se
+estiver na pasta) e da planilha de teste (exemplos/planilha_teste.xlsx).
 
 Dados inventados (sorteio com semente fixa), só para exercitar a automação:
   default_pickpack.tsk_task_detail     -> tasks PICK/PACK e PACK das ordens Allocated
@@ -11,6 +12,7 @@ Dados inventados (sorteio com semente fixa), só para exercitar a automação:
 Uso (banco do container rotina-v330-mysql-teste, porta 3307):
   .venv\\Scripts\\python.exe banco_teste.py
 """
+import os
 import random
 
 import pandas as pd
@@ -18,6 +20,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 PLANILHA = "Base Justificativa peças.xlsx"
+PLANILHA_TESTE = os.path.join("exemplos", "planilha_teste.xlsx")
 ORG = "BR_5078"
 eng = create_engine(URL.create("mysql+mysqlconnector", username="root", password="teste", host="127.0.0.1", port=3307),
                     connect_args={"use_pure": True})
@@ -26,7 +29,9 @@ rnd = random.Random(330)
 agora = pd.Timestamp.now().floor("s")
 min_atras = lambda a, b: (agora - pd.Timedelta(minutes=rnd.randint(a, b))).to_pydatetime()  # noqa: E731
 
-ordens = pd.read_excel(PLANILHA, engine="openpyxl", sheet_name="Export")
+# as orders da planilha real (se estiver na pasta) e as da planilha de teste (exemplos/planilha_teste.xlsx)
+ordens = pd.concat([pd.read_excel(p, engine="openpyxl", sheet_name="Export") for p in (PLANILHA, PLANILHA_TESTE)
+                    if os.path.exists(p)], ignore_index=True)
 ordens["Order"] = ordens["Order"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
 ordens = ordens[ordens["Order"].str.fullmatch(r"\d+")]   # tira o rodapé do export ("Total", "Filtros aplicados...")
 ordens["SLA"] = ordens["SLA"].astype(str).str.strip().str.upper()

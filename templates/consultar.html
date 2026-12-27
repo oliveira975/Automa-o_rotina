@@ -1,51 +1,59 @@
 {% extends "base.html" %}
 {% block titulo %}Consultar orders{% endblock %}
+{% block h1 %}Consultar orders{% endblock %}
+{% block subtitulo %}Uma consulta por aba, direto no banco. Não depende da planilha.{% endblock %}
 {% block conteudo %}
-<nav class="abas">
-  {% for c, (titulo, _, _) in catalogo.items() %}
-    <a href="{{ url_for('consultar', aba=c) }}" class="{{ 'ativa' if c == chave else '' }}">{{ titulo }}</a>
+{% set titulo, explicacao, _ = catalogo[chave] %}
+<nav class="pilulas">
+  {% for c, (t, _, _) in catalogo.items() %}
+    <a href="{{ url_for('consultar', aba=c) }}" class="{{ 'ativa' if c == chave else '' }}">{{ t }}</a>
   {% endfor %}
 </nav>
 
-<main>
-  {% set titulo, explicacao, _ = catalogo[chave] %}
-  <p class="explicacao">{{ explicacao }} <span class="sub">Não depende da planilha.</span></p>
-
-  {% if mensagem %}<div class="aviso erro">{{ mensagem }}</div>{% endif %}
-
-  <form method="post" action="{{ url_for('iniciar', chave=chave) }}" enctype="multipart/form-data" class="entrada">
-    <label class="caixa">
-      <span>Orders para {{ titulo }}</span>
-      <textarea name="orders" rows="6" placeholder="Uma por linha, ou separadas por vírgula ou espaço"></textarea>
+<section class="cartao">
+  <p class="explicacao">{{ explicacao }}</p>
+  <form method="post" action="{{ url_for('iniciar', chave=chave) }}" enctype="multipart/form-data" class="form-consulta">
+    <label class="campo">
+      <span>Orders</span>
+      <textarea name="orders" rows="7" placeholder="Uma por linha, ou separadas por vírgula ou espaço"></textarea>
     </label>
-    <label class="arquivo">
-      <span>ou envie um arquivo (Excel/CSV pela coluna Order, ou TXT)</span>
+    <label class="soltar">
       <input type="file" name="arquivo" accept=".xlsx,.xls,.csv,.txt">
-      <small>Até {{ '{:,}'.format(max_orders).replace(',', '.') }} orders; acima de {{ tamanho_lote }}, vai em lotes.</small>
+      <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+      <strong>Arraste um arquivo ou clique</strong>
+      <small data-padrao="Excel ou CSV (coluna Order) ou TXT">Excel ou CSV (coluna Order) ou TXT</small>
     </label>
-    <button type="submit">Consultar {{ titulo }}</button>
+    <div class="form-rodape">
+      <small>Até {{ '{:,}'.format(max_orders).replace(',', '.') }} orders. Acima de {{ tamanho_lote }}, a consulta vai em lotes.</small>
+      <button type="submit" class="botao">Consultar {{ titulo }}</button>
+    </div>
   </form>
+</section>
 
-  {% if job and not job.fim %}
-    <section id="andamento" data-url="{{ url_for('andamento', job_id=job.id) }}" data-rotulo="Lote">
-      <p>Consultando {{ job.orders }} order(s) no banco…</p>
-      <div class="barra"><div style="width: {{ (100 * job.feitos / job.lotes|length)|round }}%"></div></div>
-      <p class="sub" id="texto-andamento">Lote {{ job.feitos }} de {{ job.lotes|length }}</p>
-    </section>
-  {% elif job %}
-    <section class="resultado">
-      {% for nome, erro in job.resultado.erros.items() %}
-        <div class="aviso">{{ nome }} não respondeu: {{ erro }}</div>
-      {% endfor %}
-      <div class="resumo">
-        <span>{{ job.orders }} order(s) consultada(s){% if job.lotes|length > 1 %}, em {{ job.lotes|length }} lotes de até {{ tamanho_lote }}{% endif %}
-          · {{ '%.1f'|format(job.fim - job.criado) }} s</span>
-        {% if tabelas %}<a class="botao" href="{{ url_for('excel', job_id=job.id) }}">Baixar Excel ({{ titulo }})</a>{% endif %}
-      </div>
-      {% for nome, linhas, html in tabelas %}
-        {% include "_tabela.html" %}
-      {% endfor %}
-    </section>
-  {% endif %}
-</main>
+{% if job and not job.fim %}
+  <section class="cartao andamento" id="andamento" data-url="{{ url_for('andamento', job_id=job.id) }}" data-rotulo="Lote">
+    <div class="andamento-topo"><span class="girando"></span><strong>Consultando {{ job.orders }} order(s)…</strong></div>
+    <div class="barra"><div style="width: {{ (100 * job.feitos / job.lotes|length)|round }}%"></div></div>
+    <small id="texto-andamento">Lote {{ job.feitos }} de {{ job.lotes|length }}</small>
+  </section>
+{% elif job %}
+  {% for nome, erro in job.resultado.erros.items() %}
+    <div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span><strong>{{ nome }}</strong> não respondeu: {{ erro }}</span></div>
+  {% endfor %}
+  <div class="barra-resultado">
+    <div class="meta">
+      <span><strong>{{ job.orders }}</strong> order(s)</span>
+      {% if job.lotes|length > 1 %}<span>{{ job.lotes|length }} lotes</span>{% endif %}
+      <span>{{ '%.1f'|format(job.fim - job.criado) }} s</span>
+    </div>
+    {% if tabelas %}
+      <a class="botao secundario" href="{{ url_for('excel', job_id=job.id) }}">
+        <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg> Baixar Excel
+      </a>
+    {% endif %}
+  </div>
+  {% for nome, linhas, html in tabelas %}
+    {% include "_tabela.html" %}
+  {% endfor %}
+{% endif %}
 {% endblock %}

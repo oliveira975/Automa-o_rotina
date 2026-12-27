@@ -1,7 +1,20 @@
-<div class="bloco">
-  <div class="bloco-topo">
-    <h3>{{ nome }} <span class="sub">{{ linhas }} linha(s){% if linhas > linhas_na_tela %}: na tela, as {{ linhas_na_tela }} primeiras; o Excel tem todas{% endif %}</span></h3>
-    {% if html %}<input type="search" class="filtro" placeholder="Procurar nesta tabela">{% endif %}
+<section class="cartao tabela-cartao">
+  <div class="cartao-topo">
+    <div class="cartao-titulo">
+      <h3>{{ nome }}</h3>
+      <span class="contador">{{ '{:,}'.format(linhas).replace(',', '.') }} linha{{ '' if linhas == 1 else 's' }}</span>
+    </div>
+    {% if html %}
+      <label class="busca">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+        <input type="search" class="filtro" placeholder="Procurar nesta tabela">
+      </label>
+    {% endif %}
   </div>
-  {% if html %}<div class="rolagem">{{ html|safe }}</div>{% else %}<p class="sub">Nenhuma linha.</p>{% endif %}
-</div>
+  {% if html %}
+    <div class="rolagem">{{ html|safe }}</div>
+    {% if linhas > linhas_na_tela %}<p class="nota">Na tela, as {{ '{:,}'.format(linhas_na_tela).replace(',', '.') }} primeiras linhas. O Excel tem todas.</p>{% endif %}
+  {% else %}
+    <div class="vazio">Nenhuma linha.</div>
+  {% endif %}
+</section>

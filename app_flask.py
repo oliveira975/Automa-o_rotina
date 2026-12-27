@@ -43,6 +43,7 @@ _cache = {}              # (chave, lote) -> (quando, resultado)
 _jobs = {}               # id -> dados da consulta (andamento e resultado)
 _planilhas = {}          # id -> planilha tratada (andamento, abas, avisos)
 PLANILHA_PADRAO = os.path.join(banco.PASTA_PROJETO, "Base Justificativa peças.xlsx")
+PLANILHA_TESTE = os.path.join(banco.PASTA_PROJETO, "exemplos", "planilha_teste.xlsx")   # dados inventados
 FILTROS_PADRAO = ["Status", "Type", "Justificativa", "Responsavel", "Cliente", "Tipo", "Análise", "Shortage OLPN"]
 
 
@@ -198,14 +199,24 @@ def filtros_da_url():
     return {k[2:]: request.args.getlist(k) for k in request.args if k.startswith("f:") and request.args.getlist(k)}
 
 
+def url_sem(aba, extra, filtros, col, valor):
+    """A URL da tabela sem um dos valores filtrados (o × da etiqueta)."""
+    resto = {f"f:{c}": [x for x in vs if not (c == col and x == valor)] for c, vs in filtros.items()}
+    return url_for("planilha", aba=aba, col=extra, **{k: v for k, v in resto.items() if v})
+
+
 @app.post("/planilha")
 def enviar_planilha():
     limpa_planilhas()
-    if request.form.get("padrao"):
-        if not os.path.exists(PLANILHA_PADRAO):
-            return redirect(url_for("planilha", msg="Não há planilha na pasta do projeto."))
-        with open(PLANILHA_PADRAO, "rb") as f:
-            conteudo, origem = f.read(), f"{os.path.basename(PLANILHA_PADRAO)} (da pasta do projeto)"
+    escolha = request.form.get("origem")
+    if escolha in ("pasta", "teste"):
+        arq = PLANILHA_PADRAO if escolha == "pasta" else PLANILHA_TESTE
+        if not os.path.exists(arq):
+            return redirect(url_for("planilha", msg=f"Não achei {os.path.relpath(arq, banco.PASTA_PROJETO)}."))
+        with open(arq, "rb") as f:
+            conteudo = f.read()
+        origem = (f"{os.path.basename(arq)} (da pasta do projeto)" if escolha == "pasta"
+                  else "Planilha de teste (dados inventados)")
     else:
         f = request.files.get("planilha")
         if not f or not f.filename:
@@ -241,8 +252,10 @@ def planilha():
     if aba not in regras.ABAS and aba != "Agrupamentos":
         abort(404)
     ctx = dict(pagina="planilha", p=p, aba=aba, abas_nomes=regras.ABAS, mensagem=request.args.get("msg"),
-               tem_padrao=os.path.exists(PLANILHA_PADRAO), linhas_na_tela=LINHAS_NA_TELA)
+               tem_padrao=os.path.exists(PLANILHA_PADRAO), tem_teste=os.path.exists(PLANILHA_TESTE),
+               linhas_na_tela=LINHAS_NA_TELA)
     if p and p["fim"] and not p["falha"]:
+        ctx["contagens"] = {a: len(t) for a, t in p["abas"].items()}
         if aba == "Agrupamentos":
             ctx["agrupamentos"] = [(nome, [(t, d.to_html(border=0, classes="tabela", na_rep=""))
                                            for t, d in regras.agrupamentos(dados).items()])
@@ -262,6 +275,7 @@ def planilha():
                 filtros=[(c, sorted(dados[c].dropna().astype(str).unique()), filtros.get(c, [])) for c in mostradas],
                 mais_colunas=[c for c in candidatas if c not in mostradas], colunas_extra=extra,
                 filtros_url={f"f:{c}": v for c, v in filtros.items()},
+                etiquetas=[(c, v, url_sem(aba, extra, filtros, c, v)) for c, vs in filtros.items() for v in vs],
                 url_excel=url_for("excel_planilha", aba=aba, **{f"f:{c}": v for c, v in filtros.items()}),
                 nome=f"Tabela {aba}", html=tabela_html(filtrado) if len(filtrado) else "")
     return render_template("planilha.html", **ctx)

@@ -39,11 +39,14 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
 
 - Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
   este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
-- **Planilha tratada:** envie a planilha (ou use a da pasta do projeto); as regras rodam em segundo plano, com
+- **Visual:** menu lateral, cartões, abas em pílula, área de arrastar arquivo e tema **claro ou escuro** (botão no
+  canto do menu; começa no tema do Windows). Não usa nada da internet: funciona na rede da empresa.
+- **Planilha tratada:** envie a planilha, use a da pasta do projeto ou a **planilha de teste**; as regras rodam em segundo plano, com
   barra de andamento (uma etapa por aba). Depois, as abas **Tabela B2C**, **Tabela ECOM PERSONA**, **Tabela B2B** e
-  **Agrupamentos**. Nas tabelas, filtros por coluna (lista de valores; *Mais colunas…* acrescenta outras), os
-  números de linhas, sem justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A
-  mesma planilha enviada de novo em até 10 min não consulta o banco outra vez.
+  **Agrupamentos** (com mapa de calor). Nas tabelas, filtros por coluna (lista de valores com busca; *+ Coluna*
+  acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
+  justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
+  novo em até 10 min não consulta o banco outra vez.
 - **Consultar orders:** uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
   de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
   lembra a última consulta feita nela.
@@ -200,6 +203,7 @@ packed.py         as regras do Packed: consulta de cartons, consulta de deliveri
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
 consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
 sql/cliente_order.sql  Cliente, SLA e Canal de cada order (aba Cliente)
+exemplos/planilha_teste.xlsx  planilha de teste com dados INVENTADOS (428 linhas, todas as regras); planilha_teste.py gera de novo
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```
@@ -208,6 +212,9 @@ requirements.txt  dependências (versões fixas)
 
 Para testar sem acesso ao banco do Manhattan, suba um MySQL local no Docker e popule com `banco_teste.py`. Ele cria as
 tabelas que o app consulta, com as ordens da planilha e status inventados (semente fixa: sempre os mesmos dados).
+As ordens vêm da planilha real (se estiver na pasta) e da **planilha de teste** (`exemplos/planilha_teste.xlsx`,
+orders 9xxxxxxxx no B2C e 8xxxxxxxxx no B2B), então a planilha de teste passa por todas as regras com o banco de
+teste. Para gerá-la de novo: `.venv\Scripts\python.exe planilha_teste.py`.
 
 ```powershell
 docker run -d --name rotina-v330-mysql-teste -p 127.0.0.1:3307:3306 -e MYSQL_ROOT_PASSWORD=teste `
