@@ -65,6 +65,17 @@ def juntar(resultados):
     return {"tabelas": juntas, "erros": erros}
 
 
+def excel_tabelas(tabelas):
+    """Os bytes de um Excel com uma aba por tabela. O Excel não aceita \\ / ? * [ ] : no nome da aba, nem mais de
+    31 caracteres: esses caracteres viram '-'."""
+    import io
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, d in tabelas.items():
+            d.to_excel(w, sheet_name=re.sub(r"[\\/?*\[\]:]", "-", nome)[:31], index=False)
+    return buf.getvalue()
+
+
 def comandos(arquivo):
     """Os comandos do arquivo .sql, sem os comentários e sem o SET @orders (o app define o @orders)."""
     with open(os.path.join(PASTA_SQL, arquivo), encoding="utf-8") as f:
@@ -347,3 +358,32 @@ def consulta_packing_b2b(conn, orders):
         r["Cartons"] = r["Order"].map(d.groupby("Order").size()).fillna(0).astype(int)
         r["Status dos cartons"] = r["Order"].map(d.groupby("Order")["Status Carton"].apply(junta))
     return resultado({"Packing B2B por order": r, "Cartons (local atual)": d}, erros)
+
+
+# ---------------------------------------------------------------- catálogo: uma aba por consulta (Streamlit e Flask)
+CATALOGO = {
+    "b2b": ("Consulta B2B", "A Consulta1 (sql/consulta_b2b_deliveries.sql), uma linha por carton, com o IF do B2B.",
+            consulta_b2b),
+    "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
+                            "B2C calculado nos cartons das deliveries.", consulta_b2c),
+    "packed": ("Packed", "Os cartons das deliveries com os dois IFs (B2C e B2B). Por order, a Análise é a do IF que "
+                         "vale para ela: B2C para os clientes Ecom (Meli, Magalu, Netshoes, Ecom, SAC...), B2B para o "
+                         "resto.", consulta_packed),
+    "packing_b2b": ("Packing B2B", "O local atual (current location) dos cartons (OLPN) da order: é o que vai na "
+                                   "coluna Análise das linhas Packing da Tabela B2B.", consulta_packing_b2b),
+    "marketplace": ("Marketplace", "Os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra Sem "
+                                   "Marketplace: 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h.",
+                    consulta_marketplace),
+    "pickpack": ("Pick/Pack", "As tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do "
+                              "Allocated.", consulta_pickpack),
+    "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
+                                        "última atividade e a última Criteria.", consulta_atividades),
+    "alocacoes": ("Alocações (RFCM)", "Os status nas tabelas de alocação (Work Allocation e inventário), onde aparece "
+                                      "o Ready for CM.", consulta_alocacoes),
+    "shortage": ("Shortage OLPN", "Os cartons com shortage (totais por carton) e o resultado por order: total (a gente "
+                                  "roda), inventário (item picked/picking) ou parcial.", consulta_shortage),
+    "picked_nf": ("Picked → NF", "Fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois.",
+                  consulta_picked_nf),
+    "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
+                           "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consulta_cliente),
+}

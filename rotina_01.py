@@ -1,21 +1,17 @@
 import io
 import os
-import re
 from contextlib import nullcontext
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine
-from sqlalchemy.engine import URL
-from dotenv import load_dotenv
 
+import banco  # conexão com o banco e o .env (também usado pelo app Flask)
 import consultas
 import packed
 
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  # lê DB_USER / DB_PASS / DB_HOST do .env
 
 st.set_page_config(page_title="Rotina V330", layout="wide", initial_sidebar_state="collapsed")
 
-PASTA_PROJETO = os.path.dirname(os.path.abspath(__file__))
+PASTA_PROJETO = banco.PASTA_PROJETO
 PLANILHA_PADRAO = os.path.join(PASTA_PROJETO, "Base Justificativa peças.xlsx")
 COLUNAS_OBRIGATORIAS = ['Order', 'SLA', 'Status', 'Detalhe_Analise', 'Justificativa', 'Responsavel', 'Peças']
 
@@ -38,44 +34,9 @@ def separa_por_sla(export):
     return export[eh_b2c].copy(), export[eh_persona].copy(), export[~eh_b2c & ~eh_persona].copy()
 
 
-def caminho_ssl(valor):
-    """O certificado SSL do DB_SSL_CA, do jeito que vier no .env: sem a variável, o azure-mysql-ca.pem da pasta do
-    projeto; vazia, sem SSL (None). Tira aspas e espaços sobrando, aceita \\ ou /, %VARIAVEL% e ~, e caminho relativo
-    vale a partir da pasta do projeto (não da pasta de onde o Streamlit foi aberto)."""
-    if valor is None:
-        valor = "azure-mysql-ca.pem"
-    # entre aspas duplas o dotenv lê o \a, \n, \t... de "C:\AppData\novo\tmp" como caracteres de controle:
-    # um caminho nunca tem esses caracteres, então volta para a barra e a letra
-    v = valor.translate({7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r"}).strip()
-    while len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        v = v[1:-1].strip()
-    v = v.strip("\"'").strip()
-    if not v:
-        return None
-    v = os.path.expanduser(os.path.expandvars(v))
-    if not os.path.isabs(v):
-        v = os.path.join(PASTA_PROJETO, v)
-    v = os.path.normpath(v)
-    if not os.path.isfile(v):
-        raise FileNotFoundError(
-            f"Certificado SSL não encontrado: {v}. Confira o DB_SSL_CA do .env: sem aspas, por exemplo "
-            "DB_SSL_CA=azure-mysql-ca.pem (arquivo na pasta do projeto) ou DB_SSL_CA=C:/pasta/azure-mysql-ca.pem")
-    return v
-
-
 @st.cache_resource
 def engine():
-    # DB_SSL_CA: sem a variável usa o certificado da Azure; vazia conecta sem SSL (banco local de teste)
-    ssl_ca = caminho_ssl(os.environ.get("DB_SSL_CA"))
-    args = {"use_pure": True, "auth_plugin": "mysql_native_password"}
-    if ssl_ca:
-        args["ssl_ca"] = ssl_ca
-    return create_engine(
-        URL.create("mysql+mysqlconnector", username=os.environ["DB_USER"], password=os.environ["DB_PASS"],
-                   host=os.environ["DB_HOST"], port=int(os.environ.get("DB_PORT") or 3306)),
-        connect_args=args,
-        pool_pre_ping=True,
-    )
+    return banco.criar_engine()
 
 # tarefas PICK/PACK e PACK em aberto das ordens Allocated e cliente da ordem (consultas no packed.py)
 @st.cache_data(ttl=600)
@@ -437,32 +398,7 @@ def pagina_agrupamentos():
 
 # ---------------------------------------------------------------- Página: consultar orders
 # Uma caixa de orders para cada consulta; cada uma busca só a sua, com o seu botão e o seu Excel. Tudo só leitura.
-CONSULTAS = {
-    "b2b": ("Consulta B2B", "A Consulta1 (sql/consulta_b2b_deliveries.sql), uma linha por carton, com o IF do B2B.",
-            consultas.consulta_b2b),
-    "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
-                            "B2C calculado nos cartons das deliveries.", consultas.consulta_b2c),
-    "packed": ("Packed", "Os cartons das deliveries com os dois IFs (B2C e B2B). Por order, a Análise é a do IF que "
-                         "vale para ela: B2C para os clientes Ecom (Meli, Magalu, Netshoes, Ecom, SAC...), B2B para o "
-                         "resto.", consultas.consulta_packed),
-    "packing_b2b": ("Packing B2B", "O local atual (current location) dos cartons (OLPN) da order: é o que vai na "
-                                   "coluna Análise das linhas Packing da Tabela B2B.", consultas.consulta_packing_b2b),
-    "marketplace": ("Marketplace", "Os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra Sem "
-                                   "Marketplace: 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h.",
-                    consultas.consulta_marketplace),
-    "pickpack": ("Pick/Pack", "As tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do "
-                              "Allocated.", consultas.consulta_pickpack),
-    "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
-                                        "última atividade e a última Criteria.", consultas.consulta_atividades),
-    "alocacoes": ("Alocações (RFCM)", "Os status nas tabelas de alocação (Work Allocation e inventário), onde aparece "
-                                      "o Ready for CM.", consultas.consulta_alocacoes),
-    "shortage": ("Shortage OLPN", "Os cartons com shortage (totais por carton) e o resultado por order: total (a gente "
-                                  "roda), inventário (item picked/picking) ou parcial.", consultas.consulta_shortage),
-    "picked_nf": ("Picked → NF", "Fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois.",
-                  consultas.consulta_picked_nf),
-    "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
-                           "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consultas.consulta_cliente),
-}
+CONSULTAS = consultas.CATALOGO   # título, explicação e função de cada aba (o Flask usa o mesmo)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -494,12 +430,7 @@ def roda_consulta(chave, orders):
 def excel_consulta(chave, orders, _tabelas):
     """O Excel da consulta, montado uma vez por consulta (chave + orders) e guardado: mexer na tela não refaz.
     _tabelas não entra na chave do cache (o sublinhado avisa o Streamlit)."""
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        for nome, d in _tabelas.items():
-            # o Excel não aceita \ / ? * [ ] : no nome da aba, nem mais de 31 caracteres
-            d.to_excel(w, sheet_name=re.sub(r'[\\/?*\[\]:]', '-', nome)[:31], index=False)
-    return buf.getvalue()
+    return consultas.excel_tabelas(_tabelas)
 
 
 def bloco_consulta(chave):

@@ -28,7 +28,22 @@ copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
 .venv\Scripts\python.exe -m streamlit run rotina_01.py
 ```
 
-Rode de dentro da pasta do projeto: a planilha e o certificado SSL são lidos dela.
+A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
+
+**App em Flask (ao lado do Streamlit).** Por enquanto, só a página **Consultar orders**, com as mesmas consultas,
+regras, conexão e `.env` do Streamlit. Os dois podem ficar abertos ao mesmo tempo:
+
+```bat
+.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5000
+```
+
+- Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
+  este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
+- Uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
+  de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
+  lembra a última consulta feita nela.
+- As tabelas mostram até 2.000 linhas (o **Baixar Excel** traz todas), com **filtro** por texto e **ordenação**
+  clicando no cabeçalho.
 
 ## Configuração (.env)
 
@@ -179,7 +194,9 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 ## Estrutura do projeto
 
 ```
-rotina_01.py      o app: lê a planilha, aplica as regras e monta as telas
+rotina_01.py      o app Streamlit: lê a planilha, aplica as regras e monta as telas
+app_flask.py      o app Flask (por enquanto, a página Consultar orders); templates/ e static/ são as telas dele
+banco.py          a conexão com o banco e o certificado SSL, usada pelos dois apps
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
 consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
