@@ -199,14 +199,22 @@ details.envio > summary svg { color: var(--marca); }
 .busca svg { position: absolute; left: 10px; width: 16px; height: 16px; color: var(--texto-3); }
 .busca input { width: 280px; padding: 7px 10px 7px 32px; }
 .rolagem { max-height: 620px; overflow: auto; border: 1px solid var(--borda); border-radius: var(--raio-p); }
+/* tabelas de dados: cabem na largura da tela (o texto quebra dentro da célula, sem rolagem para o lado) */
+.tabela-cartao .rolagem { max-height: 70vh; overflow-x: hidden; }
+.tabela-cartao table.tabela { font-size: 11px; line-height: 1.35; }
+.tabela-cartao table.tabela th, .tabela-cartao table.tabela td { padding: 5px 6px; overflow-wrap: break-word; }
+.tabela-cartao table.tabela th { font-size: 10px; letter-spacing: .2px; line-height: 1.25; overflow-wrap: anywhere; }
+/* muitas colunas para a largura: as células também quebram no meio da palavra (o app.js liga quando precisa) */
+.tabela-cartao table.tabela.apertada td { overflow-wrap: anywhere; }
+.tabela-cartao table.tabela.apertada td:first-child { overflow-wrap: normal; }   /* a order fica inteira */
 table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.8px; font-variant-numeric: tabular-nums; }
-table.tabela th { position: sticky; top: 0; z-index: 1; padding: 9px 12px; text-align: left; white-space: nowrap;
+table.tabela th { position: sticky; top: 0; z-index: 1; padding: 9px 10px; text-align: left; vertical-align: bottom;
                   font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--texto-2);
                   background: var(--superficie-2); border-bottom: 1px solid var(--borda); cursor: pointer; user-select: none; }
 table.tabela th:hover { color: var(--texto); }
 table.tabela th.asc::after { content: " ↑"; color: var(--marca); }
 table.tabela th.desc::after { content: " ↓"; color: var(--marca); }
-table.tabela td { padding: 8px 12px; white-space: nowrap; border-bottom: 1px solid var(--borda); }
+table.tabela td { padding: 7px 10px; vertical-align: top; border-bottom: 1px solid var(--borda); }
 table.tabela tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--superficie-2) 55%, transparent); }
 table.tabela tbody tr:hover td { background: var(--marca-suave); }
 table.tabela tbody tr:last-child td { border-bottom: 0; }
@@ -218,7 +226,7 @@ table.tabela tbody tr:last-child td { border-bottom: 0; }
 .calor table.tabela td { text-align: right; }
 .calor table.tabela tbody th { position: static; text-align: left; font-weight: 600; color: var(--texto); background: var(--superficie); }
 .calor table.tabela tbody tr:last-child th, .calor table.tabela tbody tr:last-child td,
-.calor table.tabela td:last-child { font-weight: 700; background: var(--superficie-2) !important; }
+.calor table.tabela td:last-child { font-weight: 700; }
 .calor table.tabela tbody tr:nth-child(even) td { background: transparent; }
 
 @media (max-width: 1100px) { .indicadores { grid-template-columns: repeat(2, 1fr); } .grade { grid-template-columns: 1fr; } }
@@ -231,3 +239,32 @@ table.tabela tbody tr:last-child td { border-bottom: 0; }
   .form-consulta { grid-template-columns: 1fr; }
   .busca input { width: 180px; }
 }
+
+/* ---------- menu lateral recolhido (só os ícones) */
+.app { transition: grid-template-columns .2s ease; }
+.marca { position: relative; }
+.recolher { margin-left: auto; width: 28px; height: 28px; border-color: transparent; }
+.recolher svg { transition: transform .2s; }
+[data-menu="recolhido"] .app { grid-template-columns: 72px 1fr; }
+[data-menu="recolhido"] .lateral { padding: 20px 10px; align-items: center; }
+[data-menu="recolhido"] .lateral .rotulo { display: none; }
+[data-menu="recolhido"] .marca { flex-direction: column; padding: 0; }
+[data-menu="recolhido"] .recolher { margin: 4px 0 0; }
+[data-menu="recolhido"] .recolher svg { transform: rotate(180deg); }
+[data-menu="recolhido"] .navegacao a { justify-content: center; padding: 10px; }
+[data-menu="recolhido"] .rodape-lateral { flex-direction: column; gap: 12px; padding: 0; }
+
+/* ---------- tela estreita: cada linha da tabela vira um cartão "coluna: valor" */
+@media (max-width: 900px) {
+  .tabela-cartao table.tabela, .tabela-cartao table.tabela tbody, .tabela-cartao table.tabela tr,
+  .tabela-cartao table.tabela td { display: block; width: 100%; }
+  .tabela-cartao table.tabela thead { display: none; }
+  .tabela-cartao .rolagem { border: 0; }
+  .tabela-cartao table.tabela tr { margin-bottom: 10px; padding: 6px 4px; border: 1px solid var(--borda); border-radius: var(--raio-p); }
+  .tabela-cartao table.tabela tbody tr:nth-child(even) td, .tabela-cartao table.tabela tbody tr:hover td { background: transparent; }
+  .tabela-cartao table.tabela td { display: grid; grid-template-columns: minmax(110px, 40%) 1fr; gap: 10px; padding: 4px 8px; border: 0; }
+  .tabela-cartao table.tabela td::before { content: attr(data-coluna); font-size: 11px; font-weight: 700; text-transform: uppercase;
+                                          color: var(--texto-3); }
+  .tabela-cartao table.tabela td:empty::after { content: "—"; color: var(--texto-3); }
+}
+@media (max-width: 860px) { .recolher { display: none; } [data-menu="recolhido"] .lateral .rotulo { display: inline; } }

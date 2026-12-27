@@ -228,7 +228,7 @@ def agrupamentos(dados):
                                              margins=True, margins_name='Total'),
         "Cliente x Tipo: ordens": pd.crosstab(tipo['Cliente'], tipo['Tipo'], margins=True, margins_name='Total'),
         "Cliente x Tipo: peças": pd.pivot_table(tipo, index='Cliente', columns='Tipo', values='Peças', aggfunc='sum',
-                                                fill_value=0, margins=True, margins_name='Total'),
+                                                fill_value=0, margins=True, margins_name='Total').round(0).astype(int),
     }
 
 

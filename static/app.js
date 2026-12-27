@@ -1,4 +1,4 @@
-// Rotina V330 · Flask: tema, arrastar arquivo, andamento, procurar e ordenar nas tabelas, filtros e mapa de calor.
+// Rotina V330 · Flask: tema, menu recolhível, arrastar arquivo, andamento, procurar e ordenar nas tabelas e filtros.
 
 // Tema claro / escuro (fica guardado no navegador)
 document.getElementById("trocar-tema")?.addEventListener("click", () => {
@@ -6,6 +6,34 @@ document.getElementById("trocar-tema")?.addEventListener("click", () => {
   document.documentElement.dataset.tema = novo;
   localStorage.setItem("tema", novo);
 });
+
+// Menu lateral: recolher (só ícones) ou expandir; fica guardado no navegador
+document.getElementById("recolher-menu")?.addEventListener("click", () => {
+  const novo = document.documentElement.dataset.menu === "recolhido" ? "aberto" : "recolhido";
+  document.documentElement.dataset.menu = novo;
+  localStorage.setItem("menu", novo);
+  setTimeout(() => typeof aperta === "function" && aperta(), 250);
+});
+
+// Nome da coluna em cada célula (na tela estreita, cada linha vira um cartão "coluna: valor")
+document.querySelectorAll(".tabela-cartao table.tabela").forEach((tabela) => {
+  const nomes = [...tabela.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+  tabela.querySelectorAll("tbody tr").forEach((tr) => {
+    [...tr.children].forEach((td, i) => { td.dataset.coluna = nomes[i] ?? ""; });
+  });
+});
+
+// Tabela sem rolagem para o lado: se as palavras inteiras não cabem, deixa quebrar dentro delas
+const aperta = () => document.querySelectorAll(".tabela-cartao .rolagem").forEach((r) => {
+  const t = r.querySelector("table");
+  if (!t) return;
+  t.classList.remove("apertada");
+  if (r.scrollWidth > r.clientWidth + 1) t.classList.add("apertada");
+});
+aperta();
+addEventListener("resize", aperta);
+document.querySelector(".lateral")?.addEventListener("transitionend", aperta);
+document.querySelector(".app")?.addEventListener("transitionend", aperta);
 
 // Área de soltar arquivo: mostra o nome escolhido e realça ao arrastar
 document.querySelectorAll(".soltar").forEach((area) => {
@@ -101,19 +129,4 @@ document.querySelectorAll(".procura-opcao").forEach((busca) => {
     });
   });
   busca.addEventListener("keydown", (ev) => ev.key === "Enter" && ev.preventDefault());
-});
-
-// Mapa de calor nos agrupamentos: quanto maior o número, mais forte a cor (sem a linha e a coluna Total)
-document.querySelectorAll(".calor table").forEach((tabela) => {
-  const linhas = [...tabela.querySelectorAll("tbody tr")].slice(0, -1);
-  const celulas = linhas.flatMap((tr) => [...tr.querySelectorAll("td")].slice(0, -1));
-  const max = Math.max(0, ...celulas.map((td) => Number(td.textContent) || 0));
-  if (!max) return;
-  celulas.forEach((td) => {
-    const v = Number(td.textContent) || 0;
-    if (!v) { td.style.color = "var(--texto-3)"; return; }
-    const forca = Math.round(8 + 52 * (v / max));
-    td.style.background = `color-mix(in srgb, var(--marca) ${forca}%, transparent)`;
-    if (forca > 40) td.style.color = "#fff";
-  });
 });

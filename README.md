@@ -40,10 +40,11 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
 - Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
   este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
 - **Visual:** menu lateral, cartões, abas em pílula, área de arrastar arquivo e tema **claro ou escuro** (botão no
-  canto do menu; começa no tema do Windows). Não usa nada da internet: funciona na rede da empresa.
+  canto do menu; começa no tema do Windows). O menu lateral recolhe e expande (seta ao lado do nome). As tabelas
+  cabem na largura da tela, sem rolar para o lado; em tela estreita, cada linha vira um cartão. Não usa nada da internet: funciona na rede da empresa.
 - **Planilha tratada:** envie a planilha, use a da pasta do projeto ou a **planilha de teste**; as regras rodam em segundo plano, com
   barra de andamento (uma etapa por aba). Depois, as abas **Tabela B2C**, **Tabela ECOM PERSONA**, **Tabela B2B** e
-  **Agrupamentos** (com mapa de calor). Nas tabelas, filtros por coluna (lista de valores com busca; *+ Coluna*
+  **Agrupamentos**. Nas tabelas, filtros por coluna (lista de valores com busca; *+ Coluna*
   acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
   justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
   novo em até 10 min não consulta o banco outra vez.
