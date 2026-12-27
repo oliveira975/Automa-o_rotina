@@ -79,22 +79,6 @@ for o, sla, status, pecas in ordens[["Order", "SLA", "Status", "Peças"]].itertu
     if tem_nf:
         notas.append((pk, f"NF {nf}"))
 
-# ---------------------------------------------------------------- picked e NF da order original (tempo picked -> NF, B2B)
-# Packed: tarefa PICK/PACK concluída (8000, ACTUAL_END_TIME em UTC) e, em ~85%, nota NF_ISSUE_DATE de 10 min a 2 dias depois
-packed_set = set(ordens.loc[ordens["Status"] == "Packed", "Order"])
-originais, notas_originais, concluidas = [], [], []
-for d in dco:
-    if d[1] != ORG or d[2] not in packed_set:
-        continue
-    fim = pd.Timestamp(min_atras(600, 60 * 24 * 4))   # horário de Brasília
-    concluidas.append((d[2], None, "PICK/PACK", "8000", (fim - pd.Timedelta(hours=1)).to_pydatetime(),
-                       ORG, ORG, (fim + pd.Timedelta(hours=3)).to_pydatetime()))
-    originais.append((d[0], d[2], ORG, ORG))
-    notas_originais.append((d[0], ORG, ORG, "CO", f"NF_NUMBER ={d[7] or ''}"))
-    if rnd.random() < 0.85:
-        nf_em = fim + pd.Timedelta(minutes=rnd.randint(10, 60 * 48))
-        notas_originais.append((d[0], ORG, ORG, "CO", f"NF_ISSUE_DATE={nf_em:%Y-%m-%dT%H:%M:%S}"))
-
 # ---------------------------------------------------------------- shortage no carton (Shortage e Released)
 # ppk_olpn_detail: linhas (itens) dos cartons; dco_order_line aponta o carton do shortage (SHORTED_OLPN_ID)
 # casos: total (tudo cortado, nada separado), inventário (um item picked/picking), parcial, e sem shortage
@@ -154,7 +138,6 @@ DDL = [
     "CREATE DATABASE IF NOT EXISTS default_task",
     "DROP TABLE IF EXISTS default_pickpack.tsk_task_detail, default_pickpack.ppk_olpn, default_pickpack.ppk_olpn_document,"
     " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking,"
-    " default_dcorder.dco_original_order, default_dcorder.dco_original_order_notes,"
     " default_pickpack.ppk_olpn_detail, default_dcorder.dco_order_line",
     """CREATE TABLE default_pickpack.ppk_olpn_detail (
         OLPN_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50),
@@ -167,12 +150,6 @@ DDL = [
         TASK_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
         TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, ORG_ID VARCHAR(20) DEFAULT 'BR_5078',
         FACILITY_ID VARCHAR(20) DEFAULT 'BR_5078', ACTUAL_END_TIME DATETIME, KEY (ORDER_ID), KEY (ORIGINAL_ORDER_ID))""",
-    """CREATE TABLE default_dcorder.dco_original_order (
-        PK BIGINT PRIMARY KEY, ORIGINAL_ORDER_ID VARCHAR(50), ORG_ID VARCHAR(20), FACILITY_ID VARCHAR(20),
-        KEY (ORIGINAL_ORDER_ID))""",
-    """CREATE TABLE default_dcorder.dco_original_order_notes (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORIGINAL_ORDER_PK BIGINT, ORG_ID VARCHAR(20), FACILITY_ID VARCHAR(20),
-        NOTE_TYPE_ID VARCHAR(10), NOTE_TEXT VARCHAR(200), KEY (ORIGINAL_ORDER_PK))""",
     """CREATE TABLE default_dcorder.dco_order (
         PK BIGINT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORDER_TYPE VARCHAR(10),
         EXT_DHL_CUST_ORD_REF VARCHAR(60), MINIMUM_STATUS VARCHAR(10), MAXIMUM_STATUS VARCHAR(10),
@@ -225,11 +202,6 @@ AJUSTES = [
 ]
 INSERTS = [
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
-    ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP, ORG_ID,"
-     " FACILITY_ID, ACTUAL_END_TIME)", concluidas),
-    ("default_dcorder.dco_original_order (PK, ORIGINAL_ORDER_ID, ORG_ID, FACILITY_ID)", originais),
-    ("default_dcorder.dco_original_order_notes (ORIGINAL_ORDER_PK, ORG_ID, FACILITY_ID, NOTE_TYPE_ID, NOTE_TEXT)",
-     notas_originais),
     ("default_pickpack.ppk_olpn_detail (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, OLPN_ID, STATUS, INITIAL_QUANTITY,"
      " PICKED_QUANTITY, SHORTED_QUANTITY)", detalhes),
     ("default_dcorder.dco_order_line (ORG_ID, ORDER_ID, ORDER_PLANNING_RUN_ID, SHORTED_OLPN_ID)", linhas_order),

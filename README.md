@@ -84,9 +84,6 @@ No **B2B** mudam:
   *Validar PIN*; mínimo Released e máximo diferente → *Shortage*; Cancelled → *Pedido Cancelado*; mínimo e máximo
   Released → *Gerar*; sem NF → *Sem Nota*; o resto → *Pedido Finalizado*. Com PIN = destino em AM, AP, RR, RO ou AC
   (`DESTINATION_ADDRESS_STATE` da order, como na query de deliveries).
-- Nos Packed do B2B entram as colunas **Data Picked** (fim da última tarefa PICK/PACK concluída), **Data NF Banco**
-  (`NF_ISSUE_DATE` das notas da order original) e **Tempo Picked → NF** (sem sinal, como na query da linha do tempo).
-  Se a consulta falhar, a tela avisa e as colunas ficam vazias.
 - Nas linhas **Packing** do B2B, a coluna **Análise** recebe o **local atual dos cartons** da order:
   `CURRENT_LOCATION_ID` e `CURRENT_LOCATION_TYPE` da `ppk_olpn`, ligada pela order, sem os cartons cancelados. Por
   exemplo, *AUD-01 (PACK STATION)*; com vários cartons, os locais distintos juntos por " / "; carton sem local =

@@ -89,21 +89,12 @@ def _local_olpn(engine, orders):
         return {}, f"Local da OLPN: {e}"
 
 
-def _picked_nf(engine, orders):
-    try:
-        with engine.connect() as conn:
-            return packed.picked_nf(conn, orders), None
-    except Exception as e:  # noqa: BLE001
-        return packed.picked_nf(None, ()), f"Tempo picked → NF: {e}"
-
-
 # ---------------------------------------------------------------- regras
-def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False,
-                   com_local_packing=False):
+def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, com_local_packing=False):
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
-    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula; com_picked_nf traz o tempo picked -> NF).
+    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula).
     com_local_packing (B2B) põe na Análise das linhas Packing o local atual dos cartons (OLPN).
-    Devolve (tabela, erro do activity tracking, do picked -> NF, do shortage ou do local, ou None)."""
+    Devolve (tabela, erro do activity tracking, do shortage ou do local da OLPN, ou None)."""
     df = df.copy()
     tem_data_nf = 'Data NF' in df.columns
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
@@ -202,14 +193,6 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
             df.loc[eh_packing, 'Análise'] = df.loc[eh_packing, 'Order'].map(local).fillna(falta).to_numpy(dtype=object)
             erro_criteria = erro_criteria or erro_local
 
-    # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
-    if com_picked_nf:
-        eh_packed = df['Status'] == 'Packed'
-        pnf, erro_pnf = _picked_nf(engine, tuple(sorted(df.loc[eh_packed, 'Order'].unique())))
-        pnf = pnf.set_index('Order')
-        for col in pnf.columns:
-            nova_coluna(df, col, eh_packed, df.loc[eh_packed, 'Order'].map(pnf[col]))
-        erro_criteria = erro_criteria or erro_pnf
     return df, erro_criteria
 
 
@@ -223,7 +206,7 @@ def processar(conteudo, engine, ao_terminar=None):
         raise ValueError(f"a aba Export não tem as colunas: {', '.join(faltando)}")
     partes = dict(zip(ABAS, separa_por_sla(export)))
     opcoes = {"B2C": {}, "ECOM PERSONA": {},
-              "B2B": dict(just_pack=PACK_AUDITORIA, formula=packed.formula_b2b, com_picked_nf=True, com_local_packing=True)}
+              "B2B": dict(just_pack=PACK_AUDITORIA, formula=packed.formula_b2b, com_local_packing=True)}
     abas, erros = {}, []
     for aba in ABAS:
         abas[aba], erro = aplicar_regras(partes[aba], engine, **opcoes[aba])

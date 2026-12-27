@@ -42,7 +42,7 @@
   {% else %}
     {% if not p.tem_nf %}<div class="aviso">A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.</div>{% endif %}
     {% if p.erro %}<div class="aviso">Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL,
-      tempo picked → NF, shortage no carton ou local da OLPN). {{ p.erro }}</div>{% endif %}
+      shortage no carton ou local da OLPN). {{ p.erro }}</div>{% endif %}
 
     {% if aba == 'Agrupamentos' %}
       {% for nome_aba, grupos in agrupamentos %}
