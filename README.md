@@ -171,7 +171,6 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
   | Shortage OLPN | os cartons com shortage (totais por carton) e o resultado por order |
   | Picked → NF | fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois |
   | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
-  | Rastreio | `sql/rastreio_order.sql`: as etapas desde a liberação e o passo a passo do activity tracking |
 
   Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
 - A planilha (upload ou a da pasta) só é lida nas páginas de tabela e de agrupamentos, e as regras ficam em cache
@@ -187,9 +186,6 @@ consultas.py      a página Consultar orders: uma função por consulta (arquivo
 sql/consulta_b2b_deliveries.sql  Consulta B2B (Consulta1), uma linha por carton
 sql/consulta_b2c_linha_tempo.sql Consulta B2C, a linha do tempo da order
 sql/cliente_order.sql            Cliente, SLA e Canal de cada order
-sql/rastreio_order.sql  consulta para rodar no cliente SQL: a linha do tempo da order desde a liberação (onda,
-                  tarefas, picking, carton, NF, staged, loaded, shipped, ship confirm), as horas entre as etapas, a
-                  última etapa e há quanto tempo está parada; embaixo, o passo a passo do activity tracking
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```

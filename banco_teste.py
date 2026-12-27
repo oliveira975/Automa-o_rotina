@@ -198,7 +198,7 @@ DDL = [
     """CREATE TABLE default_task.tsk_activity_tracking (
         ACTIVITY_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), CONTAINER_ID VARCHAR(30),
         CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID), KEY (ORDER_ID))""",
-    # colunas que só as consultas da pasta sql/ (aba Consultar orders e rastreio) usam
+    # colunas que só as consultas da pasta sql/ (aba Consultar orders) usam
     """ALTER TABLE default_dcorder.dco_order
         ADD COLUMN CREATED_TIMESTAMP DATETIME, ADD COLUMN UPDATED_TIMESTAMP DATETIME,
         ADD COLUMN STATUS_CHANGE_DATE_TIME DATETIME, ADD COLUMN PICKUP_END_DATE_TIME DATETIME,

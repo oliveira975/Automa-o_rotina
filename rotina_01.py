@@ -462,8 +462,6 @@ CONSULTAS = {
                   consultas.consulta_picked_nf),
     "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
                            "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consultas.consulta_cliente),
-    "rastreio": ("Rastreio", "As etapas desde a liberação, as horas paradas e o passo a passo do activity tracking "
-                             "(sql/rastreio_order.sql).", consultas.consulta_rastreio),
 }
 
 

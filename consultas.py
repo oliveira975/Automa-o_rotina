@@ -3,7 +3,6 @@
   sql/consulta_b2b_deliveries.sql  (Consulta B2B)  uma linha por carton, com o IF do B2B
   sql/consulta_b2c_linha_tempo.sql (Consulta B2C)  uma linha por order, linha do tempo, com o IF do B2C
   sql/cliente_order.sql            (Cliente)       Cliente, SLA e Canal
-  sql/rastreio_order.sql           (Rastreio)      etapas desde a liberação + passo a passo do activity tracking
   e as consultas das regras (packed.py): Packed (os dois IFs), Packing B2B (local da OLPN), Marketplace, Pick/Pack,
   Activity tracking, Alocações (RFCM), Shortage OLPN e Picked -> NF.
 
@@ -21,7 +20,6 @@ import packed
 PASTA_SQL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
 ARQ_B2B = "consulta_b2b_deliveries.sql"
 ARQ_B2C = "consulta_b2c_linha_tempo.sql"
-ARQ_RASTREIO = "rastreio_order.sql"
 ARQ_CLIENTE = "cliente_order.sql"
 MAX_ORDERS = 30000     # por consulta (protege o banco)
 TAMANHO_LOTE = 500     # orders por ida ao banco; as listas maiores vão em lotes e os resultados são juntados
@@ -166,18 +164,6 @@ def consulta_b2c(conn, orders):
         resumo = resumo.merge(linha.assign(order_id=linha["order_id"].astype(str)), left_on="Order",
                               right_on="order_id", how="left").drop(columns="order_id")
     return {"tabelas": {"Linha do tempo B2C": resumo, "Cartons (IF do B2C)": deliv}, "erros": erros}
-
-
-def consulta_rastreio(conn, orders):
-    """Rastreio: etapas desde a liberação (por order) e o passo a passo do activity tracking."""
-    try:
-        res = rodar(conn, ARQ_RASTREIO, orders)
-    except Exception as e:  # noqa: BLE001
-        return {"tabelas": {}, "erros": {"Rastreio": str(e)}}
-    tabelas = {"Etapas": res[0] if res else pd.DataFrame()}
-    if len(res) > 1:
-        tabelas["Activity tracking"] = res[1]
-    return {"tabelas": tabelas, "erros": {}}
 
 
 def consulta_cliente(conn, orders):
