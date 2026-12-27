@@ -1,4 +1,4 @@
-// Barra de andamento: pergunta ao servidor a cada segundo e recarrega a página quando a consulta termina.
+// Barra de andamento (consulta em lotes ou planilha por aba): pergunta ao servidor a cada segundo e recarrega a página quando a consulta termina.
 const andamento = document.getElementById("andamento");
 if (andamento) {
   const barra = andamento.querySelector(".barra div");
@@ -7,7 +7,7 @@ if (andamento) {
     try {
       const r = await (await fetch(andamento.dataset.url)).json();
       barra.style.width = `${Math.round((100 * r.feitos) / r.total)}%`;
-      texto.textContent = `Lote ${r.feitos} de ${r.total}`;
+      texto.textContent = `${andamento.dataset.rotulo || "Lote"} ${r.feitos} de ${r.total}`;
       if (r.fim) return location.reload();
     } catch (e) { /* tenta de novo */ }
     setTimeout(pergunta, 1000);

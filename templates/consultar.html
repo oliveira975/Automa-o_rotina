@@ -1,17 +1,6 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Consultar orders · Rotina V330</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
-</head>
-<body>
-<header>
-  <strong>Rotina V330</strong>
-  <span class="sub">Consultar orders · só leitura · não depende da planilha</span>
-</header>
-
+{% extends "base.html" %}
+{% block titulo %}Consultar orders{% endblock %}
+{% block conteudo %}
 <nav class="abas">
   {% for c, (titulo, _, _) in catalogo.items() %}
     <a href="{{ url_for('consultar', aba=c) }}" class="{{ 'ativa' if c == chave else '' }}">{{ titulo }}</a>
@@ -20,7 +9,7 @@
 
 <main>
   {% set titulo, explicacao, _ = catalogo[chave] %}
-  <p class="explicacao">{{ explicacao }}</p>
+  <p class="explicacao">{{ explicacao }} <span class="sub">Não depende da planilha.</span></p>
 
   {% if mensagem %}<div class="aviso erro">{{ mensagem }}</div>{% endif %}
 
@@ -38,7 +27,7 @@
   </form>
 
   {% if job and not job.fim %}
-    <section id="andamento" data-url="{{ url_for('andamento', job_id=job.id) }}">
+    <section id="andamento" data-url="{{ url_for('andamento', job_id=job.id) }}" data-rotulo="Lote">
       <p>Consultando {{ job.orders }} order(s) no banco…</p>
       <div class="barra"><div style="width: {{ (100 * job.feitos / job.lotes|length)|round }}%"></div></div>
       <p class="sub" id="texto-andamento">Lote {{ job.feitos }} de {{ job.lotes|length }}</p>
@@ -54,17 +43,9 @@
         {% if tabelas %}<a class="botao" href="{{ url_for('excel', job_id=job.id) }}">Baixar Excel ({{ titulo }})</a>{% endif %}
       </div>
       {% for nome, linhas, html in tabelas %}
-        <div class="bloco">
-          <div class="bloco-topo">
-            <h3>{{ nome }} <span class="sub">{{ linhas }} linha(s){% if linhas > linhas_na_tela %}: na tela, as {{ linhas_na_tela }} primeiras; o Excel tem todas{% endif %}</span></h3>
-            {% if html %}<input type="search" class="filtro" placeholder="Filtrar esta tabela">{% endif %}
-          </div>
-          {% if html %}<div class="rolagem">{{ html|safe }}</div>{% else %}<p class="sub">Nenhuma linha.</p>{% endif %}
-        </div>
+        {% include "_tabela.html" %}
       {% endfor %}
     </section>
   {% endif %}
 </main>
-<script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

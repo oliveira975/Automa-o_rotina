@@ -30,8 +30,8 @@ copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
 
 A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
 
-**App em Flask (ao lado do Streamlit).** Por enquanto, só a página **Consultar orders**, com as mesmas consultas,
-regras, conexão e `.env` do Streamlit. Os dois podem ficar abertos ao mesmo tempo:
+**App em Flask (ao lado do Streamlit).** As mesmas telas, com as mesmas regras (`regras.py`), consultas, conexão e
+`.env` do Streamlit. Os dois podem ficar abertos ao mesmo tempo:
 
 ```bat
 .venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5000
@@ -39,7 +39,12 @@ regras, conexão e `.env` do Streamlit. Os dois podem ficar abertos ao mesmo tem
 
 - Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
   este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
-- Uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
+- **Planilha tratada:** envie a planilha (ou use a da pasta do projeto); as regras rodam em segundo plano, com
+  barra de andamento (uma etapa por aba). Depois, as abas **Tabela B2C**, **Tabela ECOM PERSONA**, **Tabela B2B** e
+  **Agrupamentos**. Nas tabelas, filtros por coluna (lista de valores; *Mais colunas…* acrescenta outras), os
+  números de linhas, sem justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A
+  mesma planilha enviada de novo em até 10 min não consulta o banco outra vez.
+- **Consultar orders:** uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
   de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
   lembra a última consulta feita nela.
 - As tabelas mostram até 2.000 linhas (o **Baixar Excel** traz todas), com **filtro** por texto e **ordenação**
@@ -175,16 +180,12 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 
   | Aba | O que traz |
   |---|---|
-  | Consulta B2B | `sql/consulta_b2b_deliveries.sql` (Consulta1), por carton, com o **IF do B2B**; resumo por order |
-  | Consulta B2C | `sql/consulta_b2c_linha_tempo.sql` (linha do tempo), por order, com o **IF do B2C** |
   | Packed | os cartons das deliveries com **os dois IFs**; por order, a **Análise** do IF que vale para ela (B2C para os clientes Ecom: Meli, Magalu, Netshoes, Centauro, Dafiti, Ecom Regular/Persona, SAC; B2B para o resto), status, NF, PIN e Criteria da order |
   | Packing B2B | o **local atual** (current location) dos cartons da order, que é a Análise das linhas Packing do B2B |
   | Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
   | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated |
   | Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
-  | Alocações (RFCM) | os status no Work Allocation e no inventário, e se tem *Ready for CM* |
   | Shortage OLPN | os cartons com shortage (totais por carton) e o resultado por order |
-  | Picked → NF | fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois |
   | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
 
   Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
@@ -194,15 +195,14 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 ## Estrutura do projeto
 
 ```
-rotina_01.py      o app Streamlit: lê a planilha, aplica as regras e monta as telas
-app_flask.py      o app Flask (por enquanto, a página Consultar orders); templates/ e static/ são as telas dele
-banco.py          a conexão com o banco e o certificado SSL, usada pelos dois apps
+rotina_01.py      o app Streamlit (as telas)
+app_flask.py      o app Flask (as telas); templates/ e static/ são o HTML, o CSS e o JavaScript dele
+regras.py         a planilha tratada: leitura, separação por SLA, regras, agrupamentos e Excel (usado pelos dois apps)
+banco.py          a conexão com o banco e o certificado SSL (usado pelos dois apps)
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
 consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
-sql/consulta_b2b_deliveries.sql  Consulta B2B (Consulta1), uma linha por carton
-sql/consulta_b2c_linha_tempo.sql Consulta B2C, a linha do tempo da order
-sql/cliente_order.sql            Cliente, SLA e Canal de cada order
+sql/cliente_order.sql  Cliente, SLA e Canal de cada order (aba Cliente)
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}{% endblock %} · Rotina V330</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header>
+  <strong>Rotina V330</strong>
+  <nav class="menu">
+    <a href="{{ url_for('planilha') }}" class="{{ 'ativa' if pagina == 'planilha' else '' }}">Planilha tratada</a>
+    <a href="{{ url_for('consultar') }}" class="{{ 'ativa' if pagina == 'consultar' else '' }}">Consultar orders</a>
+  </nav>
+  <span class="sub">só leitura no banco</span>
+</header>
+{% block conteudo %}{% endblock %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

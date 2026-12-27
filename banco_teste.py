@@ -118,14 +118,6 @@ for o in ordens.loc[ordens["Status"].isin(["Shortage", "Released"]), "Order"]:
             detalhes.append((ORG, o, None, olpn, "1000", ini + 1, 0, 1))
     linhas_order.append((ORG, o, None, olpn if rnd.random() < 0.5 else None))
 
-# ---------------------------------------------------------------- alocações das Allocated e Released (aba Consultar orders)
-aloc_wr, aloc_dci = [], []
-for o in ordens.loc[ordens["Status"].isin(["Allocated", "Released"]), "Order"]:
-    if rnd.random() < 0.6:
-        aloc_wr.append((ORG, o, None, rnd.choice(["100", "200", "200", "300", "900"]), min_atras(5, 3000)))
-    if rnd.random() < 0.4:
-        aloc_dci.append((ORG, o, None, rnd.choice(["1000", "2000", "9000"]), min_atras(5, 3000)))
-
 # ---------------------------------------------------------------- ppk_olpn (+ documentos, activity tracking)
 # cartons das ordens Packed/Packing, com posições que caem em cada ramo da fórmula SE
 POSICOES = ["HSP-01", "PDDIVE01", "PDPPAG01", "PP-AGE01", "PDMRKT01", "PD-MEL01", "PDAGNF01", "GP-0101", "SAC-01",
@@ -198,7 +190,7 @@ DDL = [
     """CREATE TABLE default_task.tsk_activity_tracking (
         ACTIVITY_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), CONTAINER_ID VARCHAR(30),
         CRITERIA_ID VARCHAR(30), ACTIVITY_DATE_TIME DATETIME, KEY (CONTAINER_ID), KEY (ORDER_ID))""",
-    # colunas que só as consultas da pasta sql/ (aba Consultar orders) usam
+    # colunas que só a página Consultar orders usa (Cliente, Packing B2B, Activity tracking)
     """ALTER TABLE default_dcorder.dco_order
         ADD COLUMN CREATED_TIMESTAMP DATETIME, ADD COLUMN UPDATED_TIMESTAMP DATETIME,
         ADD COLUMN STATUS_CHANGE_DATE_TIME DATETIME, ADD COLUMN PICKUP_END_DATE_TIME DATETIME,
@@ -212,45 +204,12 @@ DDL = [
         ADD COLUMN TOTAL_LPN_QTY DECIMAL(12, 2), ADD COLUMN ORDER_PLANNING_RUN_ID VARCHAR(50), ADD COLUMN PALLET_ID VARCHAR(30),
         ADD COLUMN CONTAINER_SIZE_ID VARCHAR(20), ADD COLUMN STAGED_DATE_TIME DATETIME,
         ADD COLUMN MANIFESTED_DATE_TIME DATETIME, ADD COLUMN LOADED_DATE_TIME DATETIME, ADD COLUMN SHIPPED_DATE_TIME DATETIME""",
-    """ALTER TABLE default_dcorder.dco_order_line
-        ADD COLUMN STATUS VARCHAR(20), ADD COLUMN ORDERED_QUANTITY DECIMAL(12, 2),
-        ADD COLUMN ORIGINAL_ORDERED_QUANTITY DECIMAL(12, 2), ADD COLUMN PACKED_DATE_TIME DATETIME,
-        ADD COLUMN LOADED_DATE_TIME DATETIME, ADD COLUMN SHIPPED_DATE_TIME DATETIME""",
-    "ALTER TABLE default_pickpack.tsk_task_detail ADD COLUMN ACTUAL_START_TIME DATETIME",
     """ALTER TABLE default_task.tsk_activity_tracking
         ADD COLUMN TRANSACTION_TYPE_ID VARCHAR(30), ADD COLUMN OLD_STATUS VARCHAR(10), ADD COLUMN NEW_STATUS VARCHAR(10),
         ADD COLUMN SOURCE_LOCATION_ID VARCHAR(30), ADD COLUMN TARGET_LOCATION_ID VARCHAR(30), ADD COLUMN USER_ID VARCHAR(30),
         ADD COLUMN TASK_ID VARCHAR(30), ADD COLUMN ORDER_PLANNING_RUN_ID VARCHAR(30)""",
-    "CREATE DATABASE IF NOT EXISTS default_workrelease",
-    "CREATE DATABASE IF NOT EXISTS default_shipconfirm",
-    "DROP TABLE IF EXISTS default_workrelease.wr_order_planning_run, default_shipconfirm.shc_ship_confirm_entry,"
-    " default_shipconfirm.shc_ship_confirm_batch",
-    """CREATE TABLE default_workrelease.wr_order_planning_run (
-        ORG_ID VARCHAR(20), ORDER_PLANNING_RUN_ID VARCHAR(50), CREATED_TIMESTAMP DATETIME)""",
-    """CREATE TABLE default_shipconfirm.shc_ship_confirm_entry (
-        ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), SHIP_CONFIRM_BATCH_ID VARCHAR(50))""",
-    """CREATE TABLE default_shipconfirm.shc_ship_confirm_batch (
-        ORG_ID VARCHAR(20), SHIP_CONFIRM_BATCH_ID VARCHAR(50), SHIP_CONFIRM_DATE_TIME DATETIME)""",
-    # alocações (só a aba Consultar orders mostra; é onde aparece o Ready for CM)
-    "CREATE DATABASE IF NOT EXISTS default_dcinventory",
-    "DROP TABLE IF EXISTS default_workrelease.wr_allocation, default_workrelease.wr_allocation_status,"
-    " default_dcinventory.dci_allocation, default_dcinventory.dci_allocation_status",
-    """CREATE TABLE default_workrelease.wr_allocation (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
-        STATUS_ID VARCHAR(20), UPDATED_TIMESTAMP DATETIME, KEY (ORDER_ID))""",
-    """CREATE TABLE default_workrelease.wr_allocation_status (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ALLOCATION_STATUS_ID VARCHAR(20), DESCRIPTION VARCHAR(60))""",
-    """INSERT INTO default_workrelease.wr_allocation_status (ALLOCATION_STATUS_ID, DESCRIPTION) VALUES
-        ('100', 'Created'), ('200', 'Ready for CM'), ('300', 'In Progress'), ('900', 'Completed')""",
-    """CREATE TABLE default_dcinventory.dci_allocation (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
-        STATUS VARCHAR(20), UPDATED_TIMESTAMP DATETIME, KEY (ORDER_ID))""",
-    """CREATE TABLE default_dcinventory.dci_allocation_status (
-        PK BIGINT AUTO_INCREMENT PRIMARY KEY, STATUS VARCHAR(20), DESCRIPTION VARCHAR(60))""",
-    """INSERT INTO default_dcinventory.dci_allocation_status (STATUS, DESCRIPTION) VALUES
-        ('1000', 'Allocated'), ('2000', 'Ready for CM'), ('9000', 'Consumed')""",
 ]
-# depois dos INSERTs: datas e campos para as consultas da pasta sql/ terem o que mostrar (UTC, como no banco real)
+# depois dos INSERTs: datas e campos para as consultas da página Consultar orders (UTC, como no banco real)
 AJUSTES = [
     "UPDATE default_dcorder.dco_order SET CREATED_TIMESTAMP = UTC_TIMESTAMP() - INTERVAL (PK % 72 + 24) HOUR,"
     " UPDATED_TIMESTAMP = UTC_TIMESTAMP() - INTERVAL (PK % 20) HOUR, DESTINATION_ADDRESS_CITY = 'CIDADE TESTE',"
@@ -263,8 +222,6 @@ AJUSTES = [
     " WHEN CURRENT_LOCATION_ID LIKE 'P_-%' OR CURRENT_LOCATION_ID LIKE 'PC%' OR CURRENT_LOCATION_ID LIKE 'PB%'"
     " THEN 'PACK STATION' ELSE 'STAGING' END,"
     " LAST_LOCATION_ID = ELT(CHAR_LENGTH(OLPN_ID) % 3 + 1, 'AUD-01', 'AUD-02', 'PW-0101')",
-    "UPDATE default_dcorder.dco_order_line l JOIN default_dcorder.dco_order o ON o.ORDER_ID = l.ORDER_ID"
-    " SET l.ORDERED_QUANTITY = 1, l.ORIGINAL_ORDERED_QUANTITY = 2, l.STATUS = 'Released'",
 ]
 INSERTS = [
     ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
@@ -276,8 +233,6 @@ INSERTS = [
     ("default_pickpack.ppk_olpn_detail (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, OLPN_ID, STATUS, INITIAL_QUANTITY,"
      " PICKED_QUANTITY, SHORTED_QUANTITY)", detalhes),
     ("default_dcorder.dco_order_line (ORG_ID, ORDER_ID, ORDER_PLANNING_RUN_ID, SHORTED_OLPN_ID)", linhas_order),
-    ("default_workrelease.wr_allocation (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, STATUS_ID, UPDATED_TIMESTAMP)", aloc_wr),
-    ("default_dcinventory.dci_allocation (ORG_ID, ORDER_ID, ORIGINAL_ORDER_ID, STATUS, UPDATED_TIMESTAMP)", aloc_dci),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
      " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER, DESTINATION_ADDRESS_STATE)", dco),
     ("default_dcorder.dco_order_note (ORDER_PK, NOTE_TEXT)", notas),
@@ -299,6 +254,5 @@ with eng.begin() as c:
         print(f"{tabela.split(' ')[0]}: {len(linhas)} linhas")
     for sql in AJUSTES:
         c.execute(text(sql))
-    for db in ("default_pickpack", "default_dcorder", "default_task", "default_workrelease", "default_shipconfirm",
-               "default_dcinventory"):
+    for db in ("default_pickpack", "default_dcorder", "default_task"):
         c.execute(text(f"GRANT SELECT ON {db}.* TO 'teste'@'%'"))

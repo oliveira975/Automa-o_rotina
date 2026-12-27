@@ -1,4 +1,3 @@
-import io
 import os
 from contextlib import nullcontext
 import pandas as pd
@@ -6,237 +5,25 @@ import streamlit as st
 
 import banco  # conexão com o banco e o .env (também usado pelo app Flask)
 import consultas
-import packed
+import regras  # a planilha tratada: regras, agrupamentos e Excel (também usado pelo app Flask)
 
 
 st.set_page_config(page_title="Rotina V330", layout="wide", initial_sidebar_state="collapsed")
 
 PASTA_PROJETO = banco.PASTA_PROJETO
 PLANILHA_PADRAO = os.path.join(PASTA_PROJETO, "Base Justificativa peças.xlsx")
-COLUNAS_OBRIGATORIAS = ['Order', 'SLA', 'Status', 'Detalhe_Analise', 'Justificativa', 'Responsavel', 'Peças']
-
-
-@st.cache_data(show_spinner="Lendo a planilha...")
-def ler_planilha(conteudo):
-    """Aba Export da planilha (bytes do arquivo), sem as colunas vazias "Unnamed"."""
-    e = pd.read_excel(io.BytesIO(conteudo), engine='openpyxl', sheet_name='Export')
-    return e.loc[:, ~e.columns.astype(str).str.startswith('Unnamed')]
-
-
-def separa_por_sla(export):
-    """A aba Export traz tudo junto: separa pelo SLA em
-      B2C          = ECOM PURE / ECOM PP / SAC (é o que a rotina trabalha)
-      ECOM PERSONA = ECOM PERSONA (vazia, só com o cabeçalho, se a planilha não tiver nenhuma)
-      B2B          = todo o resto"""
-    sla = export['SLA'].astype(str).str.strip().str.upper()
-    eh_b2c = sla.isin(['ECOM PURE', 'ECOM PP', 'SAC'])
-    eh_persona = sla == 'ECOM PERSONA'
-    return export[eh_b2c].copy(), export[eh_persona].copy(), export[~eh_b2c & ~eh_persona].copy()
 
 
 @st.cache_resource
 def engine():
     return banco.criar_engine()
 
-# tarefas PICK/PACK e PACK em aberto das ordens Allocated e cliente da ordem (consultas no packed.py)
-@st.cache_data(ttl=600)
-def consulta_pick_pack(orders):
-    with engine().connect() as conn:
-        return packed.tarefas_abertas(conn, orders)
-
-
-@st.cache_data(ttl=600)
-def consulta_cliente(orders):
-    with engine().connect() as conn:
-        return packed.clientes(conn, orders)
-
-@st.cache_data(ttl=600)
-def consulta_cartons(orders):
-    with engine().connect() as conn:
-        return packed.cartons(conn, orders)
-
-
-@st.cache_data(ttl=600)
-def consulta_deliveries(orders):
-    """(deliveries com a Criteria de cada carton, {Order: Criteria da order}, erro do activity tracking ou None)."""
-    with engine().connect() as conn:
-        d = packed.deliveries(conn, orders)
-        try:
-            return packed.com_criteria(conn, d), packed.criteria_por_order(conn, orders), None
-        except Exception as e:  # noqa: BLE001
-            return d, {}, str(e)   # segue sem a regra B2C_LABEL e sem a Criteria da order
-
-
-@st.cache_data(ttl=600)
-def consulta_shortage_olpn(orders):
-    """({Order: resultado do shortage no carton}, erro ou None)."""
-    try:
-        with engine().connect() as conn:
-            return packed.shortage_olpn(conn, orders), None
-    except Exception as e:  # noqa: BLE001
-        return {}, f"Shortage no carton: {e}"
-
-
-@st.cache_data(ttl=600)
-def consulta_local_olpn(orders):
-    """({Order: local atual dos cartons}, erro ou None)."""
-    try:
-        with engine().connect() as conn:
-            return packed.local_por_order(packed.locais_olpn(conn, orders)), None
-    except Exception as e:  # noqa: BLE001
-        return {}, f"Local da OLPN: {e}"
-
-
-@st.cache_data(ttl=600)
-def consulta_picked_nf(orders):
-    """(Data Picked / Data NF Banco / Tempo Picked → NF por order, erro ou None)."""
-    try:
-        with engine().connect() as conn:
-            return packed.picked_nf(conn, orders), None
-    except Exception as e:  # noqa: BLE001
-        return packed.picked_nf(None, ()), f"Tempo picked → NF: {e}"
-
-
-PACK_PUTWALL = 'Atraso operacional - Packing putwall'      # B2C e ECOM PERSONA
-PACK_AUDITORIA = 'Atraso operacional - Packing auditoria'  # B2B
-
-
-def nova_coluna(df, nome, mascara=None, valores=None):
-    """Cria a coluna como object (no pandas 3 o texto vira o tipo str, que recusa outros valores) e, se vier
-    mascara/valores, preenche só essas linhas. Valor que faltar fica vazio (None)."""
-    df[nome] = pd.Series(None, index=df.index, dtype=object)
-    if mascara is not None and mascara.any():
-        v = pd.Series(valores, index=df.index[mascara]) if not isinstance(valores, pd.Series) else valores
-        df.loc[mascara, nome] = v.astype(object).where(v.notna(), None).to_numpy(dtype=object)
-
-
-def aplicar_regras(df, just_pack=PACK_PUTWALL, formula=packed.formula, com_picked_nf=False, com_local_packing=False):
-    """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
-    just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula; com_picked_nf traz o tempo picked -> NF).
-    com_local_packing (B2B) põe na Análise das linhas Packing o local atual dos cartons (OLPN).
-    Devolve (tabela, erro do activity tracking ou do picked -> NF, ou None)."""
-    df = df.copy()
-    tem_data_nf = 'Data NF' in df.columns
-    df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
-
-    allocated = df.loc[df['Status'] == 'Allocated', 'Order'].unique().tolist()
-    tasks = consulta_pick_pack(allocated)
-    tasks['Order'] = tasks['ORDER_ID'].astype(str).where(tasks['ORDER_ID'].astype(str).isin(allocated), tasks['ORIGINAL_ORDER_ID'].astype(str))
-    tasks = tasks.sort_values('CREATED_TIMESTAMP', ascending=False).drop_duplicates('Order')  # task mais recente da ordem
-    df = df.merge(tasks[['Order', 'TYPE_ID']].rename(columns={'TYPE_ID': 'Type'}), on='Order', how='left')
-    df['Type'] = df['Type'].astype(object)
-    df.loc[df['Status'] != 'Allocated', 'Type'] = None
-
-    clientes = consulta_cliente(df['Order'].unique().tolist())
-    clientes['Order'] = clientes['Order'].astype(str)
-    df = df.merge(clientes, on='Order', how='left')
-    df['Cliente'] = df['Cliente'].fillna('Sem cliente')
-
-    # packed e Data NF vêm da planilha (datas no formato 12/4/2026 11:19:23 PM, ou já como data do Excel)
-    for col in ('packed', 'Data NF'):
-        if col in df.columns:
-            df[col] = pd.to_datetime(df[col].replace(r'^\s*$', None, regex=True), errors='coerce', format='mixed')
-
-    # 1 peça = Mono, mais de 1 = Multi
-    df['Peças'] = pd.to_numeric(df['Peças'], errors='coerce')
-    nova_coluna(df, 'Tipo')
-    df.loc[df['Peças'] == 1, 'Tipo'] = 'Mono'
-    df.loc[df['Peças'] > 1, 'Tipo'] = 'Multi'
-
-    df["Justificativa"] = df["Justificativa"].astype("object")
-    df["Responsavel"] = df["Responsavel"].astype("object")
-
-    # só preenche o que está vazio (não sobrescreve)
-    def vazio():
-        return df['Justificativa'].isna() & df['Responsavel'].isna()
-
-    # pelo Detalhe_Analise (vem antes das regras de Status: é mais específico)
-    detalhe = df['Detalhe_Analise'].astype(str).str.strip()
-    df.loc[vazio() & (detalhe == 'Cancelamento'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
-    df.loc[vazio() & (detalhe == 'Divergência Pedido'), ['Justificativa','Responsavel']] = ['Pedido de Divergência', 'Adidas']
-
-    df.loc[vazio() & (df['Status'] == 'Shipped'), ['Justificativa','Responsavel']] = ['Issue de Interface', 'Adidas']
-
-    df.loc[vazio() & (df['Status'] == 'Loaded'), ['Justificativa','Responsavel']] = ['Impacto de nota', 'Adidas']
-
-    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'DHL']
-    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = [just_pack, 'DHL']
-
-    df.loc[vazio() & (df['Status'] == 'Cancelled'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
-
-    df.loc[vazio() & (df['Status'] == 'Shortage'), ['Justificativa','Responsavel']] = ['Shortage', 'DHL']
-
-    # Released: regra pendente
-
-    # Packed, nesta ordem (cada passo só preenche o que os anteriores deixaram vazio)
-    def packed_vazio():
-        return vazio() & (df['Status'] == 'Packed')
-
-    # 1. Data NF vazia = Sem nota (só se a planilha tiver a coluna; sem ela, todos virariam "Sem nota")
-    if tem_data_nf:
-        df.loc[packed_vazio() & df['Data NF'].isna(), ['Justificativa','Responsavel']] = ['Sem nota', 'Adidas']
-
-    # 2. carton com 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h = Sem Marketplace
-    pendentes = tuple(sorted(df.loc[packed_vazio(), 'Order'].unique()))
-    cartons_packed = consulta_cartons(pendentes)
-    df.loc[packed_vazio() & df['Order'].isin(packed.sem_marketplace(cartons_packed)),
-           ['Justificativa','Responsavel']] = ['Sem Marketplace', 'Adidas']
-
-    # 3. ficou mais de 1 h Packed sem NF (Data NF - packed > 1 h) e 1 peça = Impacto de nota
-    if tem_data_nf and 'packed' in df.columns:
-        horas = (df['Data NF'] - df['packed']).dt.total_seconds() / 3600   # tempo em Packed esperando a NF
-        df.loc[packed_vazio() & (horas > 1) & (df['Peças'] == 1), ['Justificativa','Responsavel']] = ['Impacto de nota', 'Adidas']
-
-    # 4. o resto: a consulta de deliveries + a fórmula SE da planilha vão para a coluna "Análise".
-    #    Justificativa e Responsável ficam vazios por enquanto (falta definir o responsável de cada resultado).
-    pendentes = tuple(sorted(df.loc[packed_vazio(), 'Order'].unique()))
-    deliv, criteria_order, erro_criteria = consulta_deliveries(pendentes)
-    analise = packed.analise_por_order(deliv, formula)
-    resto = packed_vazio()
-    nova_coluna(df, 'Análise', resto, df.loc[resto, 'Order'].map(analise).fillna('Não achado no banco'))
-    # Criteria da última atividade da order no activity tracking (últimos 7 dias); vazia se não tem
-    nova_coluna(df, 'Criteria Order', resto, df.loc[resto, 'Order'].map(criteria_order))
-
-    # Shortage e Released: o que aconteceu no carton (OLPN) que teve shortage. Coluna só informativa:
-    #   todas as peças cortadas = Shortage total (a gente roda); algum item picked/picking = Inventário
-    eh_short = df['Status'].isin(['Shortage', 'Released'])
-    short, erro_short = consulta_shortage_olpn(tuple(sorted(df.loc[eh_short, 'Order'].unique())))
-    nova_coluna(df, 'Shortage OLPN', eh_short, df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton'))
-    erro_criteria = erro_criteria or erro_short
-
-    # (B2B) Packing: o local atual dos cartons (CURRENT_LOCATION da OLPN, pela order) vai para a Análise
-    if com_local_packing:
-        eh_packing = df['Status'] == 'Packing'
-        if eh_packing.any():
-            local, erro_local = consulta_local_olpn(tuple(sorted(df.loc[eh_packing, 'Order'].unique())))
-            falta = packed.SEM_OLPN if erro_local is None else 'Local da OLPN não consultado (erro)'
-            df.loc[eh_packing, 'Análise'] = df.loc[eh_packing, 'Order'].map(local).fillna(falta).to_numpy(dtype=object)
-            erro_criteria = erro_criteria or erro_local
-
-    # 5. (B2B) tempo entre o picked e a emissão da NF, nos Packed
-    if com_picked_nf:
-        eh_packed = df['Status'] == 'Packed'
-        pnf, erro_pnf = consulta_picked_nf(tuple(sorted(df.loc[eh_packed, 'Order'].unique())))
-        pnf = pnf.set_index('Order')
-        for col in pnf.columns:
-            nova_coluna(df, col, eh_packed, df.loc[eh_packed, 'Order'].map(pnf[col]))
-        erro_criteria = erro_criteria or erro_pnf
-    return df, erro_criteria
-
 
 @st.cache_data(ttl=600, show_spinner="Aplicando as regras...")
 def processar(conteudo):
-    """Lê a planilha (bytes) e aplica as regras nas três abas. Fica em cache por 10 min (o mesmo tempo das
-    consultas): trocar de página ou mexer nos filtros não refaz. Devolve {aba: tabela}, se tem Data NF, erro."""
-    export = ler_planilha(conteudo)
-    faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in export.columns]
-    if faltando:
-        raise ValueError(f"a aba Export não tem as colunas: {', '.join(faltando)}")
-    b2c, persona, b2b = separa_por_sla(export)
-    b2c, e1 = aplicar_regras(b2c)
-    persona, e2 = aplicar_regras(persona)
-    b2b, e3 = aplicar_regras(b2b, PACK_AUDITORIA, packed.formula_b2b, com_picked_nf=True, com_local_packing=True)
-    return {"B2C": b2c, "ECOM PERSONA": persona, "B2B": b2b}, 'Data NF' in export.columns, e1 or e2 or e3
+    """A planilha tratada (regras.processar). Fica em cache por 10 min: trocar de página ou mexer nos filtros não
+    refaz. Devolve ({aba: tabela}, se tem Data NF, erro de alguma consulta ou None)."""
+    return regras.processar(conteudo, engine())
 
 
 def guardar_planilha():
@@ -307,7 +94,7 @@ def tabela(chave):
                    f'tempo picked → NF ou shortage no carton). {ERRO_CRITERIA}')
     with st.sidebar:
         st.header("Filtros")
-        candidatas = [c for c in dados.columns if dados[c].nunique() <= 200]
+        candidatas = regras.colunas_para_filtro(dados)
         padrao = [c for c in ["Status", "Type", "Justificativa"] if c in candidatas]
         colunas = st.multiselect("Colunas para filtrar", candidatas, default=padrao, key=f"colunas_{chave}")
 
@@ -325,10 +112,7 @@ def tabela(chave):
 
         st.button("Limpar filtros", on_click=limpar_filtros, key=f"limpar_{chave}")
 
-    filtrado = dados
-
-    for col, valores in filtros.items():
-        filtrado = filtrado[filtrado[col].astype(str).isin(valores)]
+    filtrado = regras.filtrar(dados, filtros)
 
     st.caption(f"{len(filtros)} filtro(s) ativo(s)")
 
@@ -337,7 +121,7 @@ def tabela(chave):
     c2.metric("Sem justificativa", int(filtrado["Justificativa"].isna().sum()))
     c3.metric("Packed", int((filtrado["Status"] == "Packed").sum()))
 
-    xlsx = excel({**ABAS, chave: filtrado})
+    xlsx = regras.excel_abas({**ABAS, chave: filtrado})
     st.download_button("Baixar Excel (B2C, ECOM PERSONA e B2B)", xlsx,
                        file_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx", type="primary",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -357,33 +141,21 @@ def pagina_b2b():
     tabela("B2B")
 
 
-def excel(abas):
-    """Planilha com as 3 abas (B2C, ECOM PERSONA e B2B), com as regras aplicadas e sem a coluna do índice."""
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        for nome, aba in abas.items():
-            aba.to_excel(w, sheet_name=nome, index=False)
-    return buf.getvalue()
-
-
 # ---------------- Página 2: agrupamentos
 def agrupamentos(dados, nome):
     """Justificativa x SLA e Cliente x Tipo (ordens e peças) de uma aba."""
-    if dados.empty:
+    t = regras.agrupamentos(dados)
+    if not t:
         st.info(f"A planilha não tem nenhuma linha {nome}.")
         return
     st.subheader("Justificativa por SLA")
-    st.dataframe(pd.crosstab(dados['Justificativa'].fillna('Sem justificativa'), dados['SLA'],
-                             margins=True, margins_name='Total'), width="stretch")
-
+    st.dataframe(t["Justificativa por SLA"], width="stretch")
     st.subheader("Cliente x Tipo (Mono = 1 peça, Multi = mais de 1)")
-    tipo = dados.assign(Tipo=dados['Tipo'].fillna('Sem peças'))
     c1, c2 = st.columns(2)
     c1.caption("Ordens")
-    c1.dataframe(pd.crosstab(tipo['Cliente'], tipo['Tipo'], margins=True, margins_name='Total'), width="stretch")
+    c1.dataframe(t["Cliente x Tipo: ordens"], width="stretch")
     c2.caption("Peças")
-    c2.dataframe(pd.pivot_table(tipo, index='Cliente', columns='Tipo', values='Peças', aggfunc='sum',
-                                fill_value=0, margins=True, margins_name='Total'), width="stretch")
+    c2.dataframe(t["Cliente x Tipo: peças"], width="stretch")
 
 
 def pagina_agrupamentos():

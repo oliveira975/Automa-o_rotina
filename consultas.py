@@ -1,12 +1,10 @@
 """Página Consultar orders: uma consulta por aba, para uma lista de orders, sem depender da planilha.
 
-  sql/consulta_b2b_deliveries.sql  (Consulta B2B)  uma linha por carton, com o IF do B2B
-  sql/consulta_b2c_linha_tempo.sql (Consulta B2C)  uma linha por order, linha do tempo, com o IF do B2C
-  sql/cliente_order.sql            (Cliente)       Cliente, SLA e Canal
-  e as consultas das regras (packed.py): Packed (os dois IFs), Packing B2B (local da OLPN), Marketplace, Pick/Pack,
-  Activity tracking, Alocações (RFCM), Shortage OLPN e Picked -> NF.
+  Packed (os dois IFs), Packing B2B (local da OLPN), Marketplace, Pick/Pack, Activity tracking e Shortage OLPN:
+  as consultas das regras (packed.py);
+  Cliente: sql/cliente_order.sql (Cliente, SLA e Canal).
 
-Os arquivos .sql são os mesmos que se roda no cliente SQL: o app troca o "SET @orders = '...';" do começo pelas
+O arquivo .sql é o mesmo que se roda no cliente SQL: o app troca o "SET @orders = '...';" do começo pelas
 orders da tela e roda cada comando na mesma conexão. Tudo só leitura.
 """
 import os
@@ -18,8 +16,6 @@ from sqlalchemy import text
 import packed
 
 PASTA_SQL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
-ARQ_B2B = "consulta_b2b_deliveries.sql"
-ARQ_B2C = "consulta_b2c_linha_tempo.sql"
 ARQ_CLIENTE = "cliente_order.sql"
 MAX_ORDERS = 30000     # por consulta (protege o banco)
 TAMANHO_LOTE = 500     # orders por ida ao banco; as listas maiores vão em lotes e os resultados são juntados
@@ -96,14 +92,6 @@ def junta(s):
     return " / ".join(dict.fromkeys(str(x) for x in s if x))
 
 
-def texto_vazio(d):
-    """Colunas de texto sem NaN (o IF trata vazio como '')."""
-    d = d.copy()
-    texto = d.select_dtypes(exclude="number").columns
-    d[texto] = d[texto].astype(object).where(d[texto].notna(), "")
-    return d
-
-
 def base_orders(orders):
     return pd.DataFrame({"Order": [str(o) for o in orders]})
 
@@ -123,59 +111,6 @@ def resultado(tabelas, erros):
 
 # ---------------------------------------------------------------- as consultas da aba (cada uma com sua caixa)
 # Cada função devolve {"tabelas": {nome da aba: DataFrame}, "erros": {consulta: mensagem}}.
-
-def consulta_b2b(conn, orders):
-    """Consulta B2B (Consulta1, por carton) + IF do B2B em cada carton; resumo por order."""
-    erros = {}
-    try:
-        res = rodar(conn, ARQ_B2B, orders)
-        cartons = texto_vazio(res[0]) if res else pd.DataFrame()
-    except Exception as e:  # noqa: BLE001
-        return {"tabelas": {}, "erros": {"Consulta B2B": str(e)}}
-    resumo = base_orders(orders)
-    if not cartons.empty:
-        cartons["Análise IF B2B"] = [packed.formula_b2b(l) for l in cartons.to_dict("records")]
-        g = cartons.assign(Order=cartons["Delivery"].astype(str)).groupby("Order").agg(**{
-            "SLA": ("SLA", "first"), "Cliente": ("Cliente", "first"),
-            "Status Mínimo": ("Status Minimo Delivery", "first"), "Status Máximo": ("Status Maximo Delivery", "first"),
-            "Nota Fiscal": ("Nota Fiscal", "first"), "PIN": ("PIN", "first"),
-            "Cartons": ("Carton", lambda s: sum(1 for x in s if x)), "Análise IF B2B": ("Análise IF B2B", junta),
-        }).reset_index()
-        resumo = resumo.merge(g, on="Order", how="left")
-        resumo["Cartons"] = resumo["Cartons"].astype("Int64")
-    resumo["Análise IF B2B"] = resumo.get("Análise IF B2B", pd.Series(index=resumo.index, dtype=object)).fillna("Não achado no banco")
-    return {"tabelas": {"Resumo B2B": resumo, "Cartons": cartons}, "erros": erros}
-
-
-def consulta_b2c(conn, orders):
-    """Consulta B2C (linha do tempo, por order) + IF do B2C. O IF usa os cartons das deliveries (posição, status do
-    carton, cross reference, Criteria do activity tracking), como nas justificativas."""
-    erros = {}
-    linha = pd.DataFrame()
-    try:
-        res = rodar(conn, ARQ_B2C, orders)
-        linha = res[0] if res else pd.DataFrame()
-    except Exception as e:  # noqa: BLE001
-        erros["Consulta B2C"] = str(e)
-    deliv = pd.DataFrame()
-    try:
-        deliv = packed.deliveries(conn, orders)
-        try:
-            deliv = packed.com_criteria(conn, deliv)
-        except Exception as e:  # noqa: BLE001
-            erros["Criteria do activity tracking (B2C_LABEL)"] = str(e)
-    except Exception as e:  # noqa: BLE001
-        erros["Deliveries (IF do B2C)"] = str(e)
-    if not deliv.empty:
-        deliv = deliv.assign(**{"Análise IF B2C": [packed.formula(l) for l in deliv.to_dict("records")]})
-    analise = packed.analise_por_order(deliv) if not deliv.empty else {}
-    resumo = base_orders(orders)
-    resumo["Análise IF B2C"] = resumo["Order"].map(analise).fillna("Não achado no banco")
-    if not linha.empty:
-        resumo = resumo.merge(linha.assign(order_id=linha["order_id"].astype(str)), left_on="Order",
-                              right_on="order_id", how="left").drop(columns="order_id")
-    return {"tabelas": {"Linha do tempo B2C": resumo, "Cartons (IF do B2C)": deliv}, "erros": erros}
-
 
 def consulta_cliente(conn, orders):
     """Cliente, SLA e Canal de cada order (regras da Consulta B2B), com os campos de onde saem; resumo por cliente."""
@@ -305,24 +240,6 @@ def consulta_atividades(conn, orders):
     return resultado({"Activity tracking por order": r, "Atividades": a}, erros)
 
 
-def consulta_alocacoes(conn, orders):
-    """Alocações (RFCM): os status nas tabelas de alocação (Work Allocation e inventário), com o texto do status."""
-    erros = {}
-    a = tenta(erros, "Alocações", lambda: packed.alocacoes(conn, orders))
-    if a is None:
-        return resultado({}, erros)
-    r = base_orders(orders)
-    if not a.empty:
-        txt = a.assign(x=a["Descricao"].fillna(a["Status"].astype(str)))
-        for tabela, col in (("Work Allocation (wr_allocation)", "Alocação WR"),
-                            ("Inventário (dci_allocation)", "Alocação inventário")):
-            g = txt[txt["Tabela"] == tabela].groupby("Order")["x"].apply(junta)
-            r[col] = r["Order"].map(g)
-        r["Ready for CM"] = r["Order"].isin(set(txt.loc[txt["x"].astype(str).str.contains("Ready for CM", case=False),
-                                                        "Order"])).map({True: "Sim", False: "Não"})
-    return resultado({"Alocações por order": r, "Alocações": a}, erros)
-
-
 def consulta_shortage(conn, orders):
     """Shortage OLPN: os cartons com shortage (totais por carton) e o resultado por order."""
     erros = {}
@@ -334,15 +251,6 @@ def consulta_shortage(conn, orders):
     if not m.empty:
         r["Cartons com shortage"] = r["Order"].map(m.groupby("Order").size()).fillna(0).astype(int)
     return resultado({"Shortage por order": r, "Cartons com shortage": m}, erros)
-
-
-def consulta_picked_nf(conn, orders):
-    """Picked → NF: fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois."""
-    erros = {}
-    pn = tenta(erros, "Picked → NF", lambda: packed.picked_nf(conn, orders))
-    if pn is None:
-        return resultado({}, erros)
-    return resultado({"Picked → NF": base_orders(orders).merge(pn, on="Order", how="left")}, erros)
 
 
 def consulta_packing_b2b(conn, orders):
@@ -362,10 +270,6 @@ def consulta_packing_b2b(conn, orders):
 
 # ---------------------------------------------------------------- catálogo: uma aba por consulta (Streamlit e Flask)
 CATALOGO = {
-    "b2b": ("Consulta B2B", "A Consulta1 (sql/consulta_b2b_deliveries.sql), uma linha por carton, com o IF do B2B.",
-            consulta_b2b),
-    "b2c": ("Consulta B2C", "A linha do tempo (sql/consulta_b2c_linha_tempo.sql), uma linha por order, com o IF do "
-                            "B2C calculado nos cartons das deliveries.", consulta_b2c),
     "packed": ("Packed", "Os cartons das deliveries com os dois IFs (B2C e B2B). Por order, a Análise é a do IF que "
                          "vale para ela: B2C para os clientes Ecom (Meli, Magalu, Netshoes, Ecom, SAC...), B2B para o "
                          "resto.", consulta_packed),
@@ -378,12 +282,8 @@ CATALOGO = {
                               "Allocated.", consulta_pickpack),
     "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
                                         "última atividade e a última Criteria.", consulta_atividades),
-    "alocacoes": ("Alocações (RFCM)", "Os status nas tabelas de alocação (Work Allocation e inventário), onde aparece "
-                                      "o Ready for CM.", consulta_alocacoes),
     "shortage": ("Shortage OLPN", "Os cartons com shortage (totais por carton) e o resultado por order: total (a gente "
                                   "roda), inventário (item picked/picking) ou parcial.", consulta_shortage),
-    "picked_nf": ("Picked → NF", "Fim da última tarefa PICK/PACK, emissão da NF e o tempo entre os dois.",
-                  consulta_picked_nf),
-    "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas mesmas regras da Consulta "
-                           "B2B, com os campos de onde eles saem; e quantas orders por cliente.", consulta_cliente),
+    "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas regras da Consulta1 (B2B), "
+                           "com os campos de onde eles saem; e quantas orders por cliente.", consulta_cliente),
 }

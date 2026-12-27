@@ -1,15 +1,20 @@
-"""Rotina V330 em Flask: a página Consultar orders (o app Streamlit, rotina_01.py, continua ao lado).
+"""Rotina V330 em Flask (o app Streamlit, rotina_01.py, continua ao lado), com duas páginas:
 
-Usa as mesmas consultas e regras do Streamlit (consultas.py, packed.py, pasta sql/) e a mesma conexão (banco.py,
-com o mesmo .env). Tudo só leitura.
+  Planilha tratada   upload da planilha, as regras aplicadas (regras.py) e as tabelas B2C, ECOM PERSONA e B2B com
+                     filtros, os agrupamentos e o Excel com as três abas
+  Consultar orders   uma aba por consulta (consultas.py), sem depender da planilha
+
+Usa as mesmas regras e consultas do Streamlit (regras.py, consultas.py, packed.py, pasta sql/) e a mesma conexão
+(banco.py, com o mesmo .env). Tudo só leitura.
 
 Rodar:   .venv\\Scripts\\python.exe app_flask.py      ->  http://localhost:5000
 Opções no .env (ou no ambiente): FLASK_HOST (padrão 127.0.0.1: só este computador; 0.0.0.0 abre para a rede) e
 FLASK_PORT (padrão 5000).
 
-Cada consulta roda numa thread, em lotes de consultas.TAMANHO_LOTE orders; a página mostra a barra de andamento e
+A planilha e cada consulta rodam numa thread, em lotes de consultas.TAMANHO_LOTE orders; a página mostra a barra de andamento e
 recarrega quando termina. Cada lote fica em cache por 10 min (repetir a consulta não vai ao banco de novo).
 """
+import hashlib
 import io
 import os
 import threading
@@ -21,6 +26,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 import banco
 import consultas
+import regras
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)                       # só para lembrar a última consulta de cada aba
@@ -35,6 +41,9 @@ _engine = None
 _trava = threading.Lock()
 _cache = {}              # (chave, lote) -> (quando, resultado)
 _jobs = {}               # id -> dados da consulta (andamento e resultado)
+_planilhas = {}          # id -> planilha tratada (andamento, abas, avisos)
+PLANILHA_PADRAO = os.path.join(banco.PASTA_PROJETO, "Base Justificativa peças.xlsx")
+FILTROS_PADRAO = ["Status", "Type", "Justificativa", "Responsavel", "Cliente", "Tipo", "Análise", "Shortage OLPN"]
 
 
 def engine():
@@ -96,7 +105,7 @@ def tabela_html(d):
 # ---------------------------------------------------------------- páginas
 @app.get("/")
 def inicio():
-    return redirect(url_for("consultar"))
+    return redirect(url_for("planilha"))
 
 
 @app.get("/consultar")
@@ -109,7 +118,7 @@ def consultar():
     tabelas = []
     if job and job["fim"]:
         tabelas = [(nome, len(d), tabela_html(d) if not d.empty else "") for nome, d in job["resultado"]["tabelas"].items()]
-    return render_template("consultar.html", catalogo=CATALOGO, chave=chave, job=job, tabelas=tabelas,
+    return render_template("consultar.html", pagina="consultar", catalogo=CATALOGO, chave=chave, job=job, tabelas=tabelas,
                            linhas_na_tela=LINHAS_NA_TELA, max_orders=consultas.MAX_ORDERS,
                            tamanho_lote=consultas.TAMANHO_LOTE, mensagem=request.args.get("msg"))
 
@@ -156,6 +165,120 @@ def excel(job_id):
     titulo = CATALOGO[j["chave"]][0].replace(" ", "_").replace("/", "-").replace("→", "-")
     return send_file(io.BytesIO(j["excel"]), as_attachment=True,
                      download_name=f"{titulo}_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ---------------------------------------------------------------- planilha tratada
+def trata_planilha(p, conteudo):
+    def terminou(_aba):
+        p["feitos"] += 1
+    try:
+        p["abas"], p["tem_nf"], p["erro"] = regras.processar(conteudo, engine(), ao_terminar=terminou)
+        p["linhas"] = sum(len(t) for t in p["abas"].values())
+    except ValueError as e:   # aba Export ou colunas faltando
+        p["falha"] = f"Não consegui usar {p['origem']}: {e}"
+    except Exception as e:  # noqa: BLE001
+        p["falha"] = f"Não consegui tratar {p['origem']}: {e}"
+    p["fim"] = time.time()
+
+
+def limpa_planilhas():
+    agora = time.time()
+    with _trava:
+        for k in [k for k, p in _planilhas.items() if agora - p["criado"] > JOB_TTL]:
+            del _planilhas[k]
+
+
+def planilha_da_sessao():
+    return _planilhas.get(session.get("planilha", ""))
+
+
+def filtros_da_url():
+    """{coluna: [valores]} dos parâmetros f:<coluna> da URL."""
+    return {k[2:]: request.args.getlist(k) for k in request.args if k.startswith("f:") and request.args.getlist(k)}
+
+
+@app.post("/planilha")
+def enviar_planilha():
+    limpa_planilhas()
+    if request.form.get("padrao"):
+        if not os.path.exists(PLANILHA_PADRAO):
+            return redirect(url_for("planilha", msg="Não há planilha na pasta do projeto."))
+        with open(PLANILHA_PADRAO, "rb") as f:
+            conteudo, origem = f.read(), f"{os.path.basename(PLANILHA_PADRAO)} (da pasta do projeto)"
+    else:
+        f = request.files.get("planilha")
+        if not f or not f.filename:
+            return redirect(url_for("planilha", msg="Escolha a planilha (.xlsx) para enviar."))
+        conteudo, origem = f.read(), f.filename
+    marca = hashlib.sha1(conteudo).hexdigest()
+    with _trava:   # a mesma planilha tratada há menos de 10 min: aproveita (não consulta o banco de novo)
+        igual = next((p for p in _planilhas.values() if p["marca"] == marca and not p.get("falha")
+                      and time.time() - p["criado"] < CACHE_TTL), None)
+    if igual:
+        session["planilha"] = igual["id"]
+        return redirect(url_for("planilha"))
+    p = {"id": uuid.uuid4().hex, "origem": origem, "marca": marca, "criado": time.time(), "feitos": 0, "fim": None,
+         "abas": None, "tem_nf": True, "erro": None, "falha": None, "linhas": 0, "excel": {}}
+    with _trava:
+        _planilhas[p["id"]] = p
+    session["planilha"] = p["id"]
+    threading.Thread(target=trata_planilha, args=(p, conteudo), daemon=True).start()
+    return redirect(url_for("planilha"))
+
+
+@app.get("/planilha/andamento/<pid>")
+def andamento_planilha(pid):
+    p = _planilhas.get(pid) or abort(404)
+    return jsonify(feitos=p["feitos"], total=3, fim=bool(p["fim"]))
+
+
+@app.get("/planilha")
+def planilha():
+    limpa_planilhas()
+    p = planilha_da_sessao()
+    aba = request.args.get("aba") or regras.ABAS[0]
+    if aba not in regras.ABAS and aba != "Agrupamentos":
+        abort(404)
+    ctx = dict(pagina="planilha", p=p, aba=aba, abas_nomes=regras.ABAS, mensagem=request.args.get("msg"),
+               tem_padrao=os.path.exists(PLANILHA_PADRAO), linhas_na_tela=LINHAS_NA_TELA)
+    if p and p["fim"] and not p["falha"]:
+        if aba == "Agrupamentos":
+            ctx["agrupamentos"] = [(nome, [(t, d.to_html(border=0, classes="tabela", na_rep=""))
+                                           for t, d in regras.agrupamentos(dados).items()])
+                                   for nome, dados in p["abas"].items()]
+        else:
+            dados = p["abas"][aba]
+            filtros = filtros_da_url()
+            extra = [c for c in request.args.getlist("col") if c in dados.columns]
+            candidatas = regras.colunas_para_filtro(dados) if not dados.empty else []
+            mostradas = [c for c in FILTROS_PADRAO + extra + list(filtros) if c in candidatas]
+            mostradas = list(dict.fromkeys(mostradas))
+            filtrado = regras.filtrar(dados, filtros)
+            ctx.update(
+                total=len(dados), linhas=len(filtrado),
+                sem_justificativa=int(filtrado["Justificativa"].isna().sum()) if len(dados) else 0,
+                packed=int((filtrado["Status"] == "Packed").sum()) if len(dados) else 0,
+                filtros=[(c, sorted(dados[c].dropna().astype(str).unique()), filtros.get(c, [])) for c in mostradas],
+                mais_colunas=[c for c in candidatas if c not in mostradas], colunas_extra=extra,
+                filtros_url={f"f:{c}": v for c, v in filtros.items()},
+                url_excel=url_for("excel_planilha", aba=aba, **{f"f:{c}": v for c, v in filtros.items()}),
+                nome=f"Tabela {aba}", html=tabela_html(filtrado) if len(filtrado) else "")
+    return render_template("planilha.html", **ctx)
+
+
+@app.get("/planilha/excel")
+def excel_planilha():
+    p = planilha_da_sessao()
+    if not p or not p["fim"] or p["falha"]:
+        abort(404)
+    aba = request.args.get("aba") if request.args.get("aba") in regras.ABAS else regras.ABAS[0]
+    filtros = filtros_da_url()
+    chave = (aba, tuple(sorted((c, tuple(v)) for c, v in filtros.items())))
+    if chave not in p["excel"]:   # cada combinação de aba + filtros montada uma vez
+        p["excel"][chave] = regras.excel_abas({**p["abas"], aba: regras.filtrar(p["abas"][aba], filtros)})
+    return send_file(io.BytesIO(p["excel"][chave]), as_attachment=True,
+                     download_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 

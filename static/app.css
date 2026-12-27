@@ -46,3 +46,48 @@ table.tabela td { padding: 5px 8px; border-bottom: 1px solid #eaeef2; white-spac
 table.tabela tbody tr:hover { background: #fafbfc; }
 
 @media (max-width: 800px) { .entrada { grid-template-columns: 1fr; } }
+
+/* menu do topo */
+.menu { display: flex; gap: 4px; margin-left: 12px; }
+.menu a { padding: 4px 10px; color: #424a53; text-decoration: none; border-radius: 6px; }
+.menu a:hover { background: #f3f4f6; }
+.menu a.ativa { color: #fff; background: #c8102e; }
+header .sub:last-child { margin-left: auto; }
+h2 { margin: 22px 0 6px; font-size: 16px; }
+
+/* planilha: envio */
+.entrada.planilha { grid-template-columns: 1fr auto; align-items: end; }
+.entrada.planilha small { grid-column: 1 / -1; }
+.acoes { display: flex; gap: 8px; }
+button.secundario { color: #c8102e; background: #fff; border: 1px solid #c8102e; }
+button.secundario:hover { background: #fdecee; }
+
+/* planilha: filtros por coluna (lista de valores) */
+.filtros { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 14px; }
+.filtro-coluna { position: relative; }
+.filtro-coluna summary { list-style: none; padding: 6px 10px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; cursor: pointer; }
+.filtro-coluna summary::-webkit-details-marker { display: none; }
+.filtro-coluna summary::after { content: " ▾"; color: #656d76; }
+.filtro-coluna.com-filtro summary { color: #c8102e; border-color: #c8102e; font-weight: 600; }
+.opcoes { position: absolute; z-index: 5; top: 34px; left: 0; min-width: 240px; max-height: 320px; overflow: auto;
+          display: flex; flex-direction: column; gap: 2px; padding: 8px; background: #fff; border: 1px solid #d0d7de;
+          border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.opcoes label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.opcoes a { padding: 3px 4px; color: #424a53; text-decoration: none; }
+.opcoes a:hover { background: #f3f4f6; }
+.filtros .limpar { align-self: center; color: #656d76; }
+
+/* planilha: números */
+.metricas { display: flex; gap: 12px; align-items: center; margin: 14px 0 4px; }
+.metricas > div { display: flex; flex-direction: column; min-width: 130px; padding: 8px 12px; background: #fff;
+                  border: 1px solid #dfe3e8; border-radius: 8px; }
+.metricas span { color: #656d76; font-size: 12px; }
+.metricas strong { font-size: 20px; }
+.metricas small { color: #656d76; }
+.metricas .botao { margin-left: auto; }
+
+/* agrupamentos */
+.grade { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.grade .largo { grid-column: 1 / -1; }
+.grade td, .grade th { text-align: right; }
+.grade tbody th, .grade thead th:first-child { text-align: left; }
