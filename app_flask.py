@@ -1,7 +1,7 @@
 """Rotina V330 em Flask (o app Streamlit, rotina_01.py, continua ao lado), com quatro páginas:
 
   Planilha tratada   upload da planilha, as regras aplicadas (regras.py) e as tabelas B2C, ECOM PERSONA e B2B com
-                     filtros, os agrupamentos e o Excel com as três abas
+                     filtros, a edição de Justificativa e Responsavel na tela (edicao.py), os agrupamentos e o Excel
   Resumo do dia      upload da planilha do dia e os agrupamentos dela; as regras rodam (com o
                      banco) e entram os agrupamentos de justificativa
   Agregação          upload da planilha já tratada (o Excel baixado, com os ajustes) e só os agrupamentos, sem banco
@@ -18,6 +18,7 @@ A planilha e cada consulta rodam numa thread, em lotes de consultas.TAMANHO_LOTE
 recarrega quando termina. Cada lote fica em cache por 10 min (repetir a consulta não vai ao banco de novo).
 """
 import hashlib
+import html
 import io
 import os
 import threading
@@ -29,10 +30,25 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 import banco
 import consultas
+import edicao
 import regras
 
 app = Flask(__name__)
-app.secret_key = os.urandom(24)                       # só para lembrar a última consulta de cada aba
+
+
+def chave_da_sessao():
+    """A chave do cookie, guardada em salvas/: ao reabrir o app, o navegador volta para a mesma planilha."""
+    arq = os.path.join(edicao.PASTA, "sessao.key")
+    os.makedirs(edicao.PASTA, exist_ok=True)
+    if not os.path.exists(arq):
+        with open(arq, "wb") as f:
+            f.write(os.urandom(32))
+    with open(arq, "rb") as f:
+        return f.read()
+
+
+app.secret_key = chave_da_sessao()
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024   # arquivo de orders de até 50 MB
 
 CATALOGO = consultas.CATALOGO
@@ -42,6 +58,7 @@ LINHAS_NA_TELA = 2000    # por tabela; o Excel traz todas
 
 _engine = None
 _trava = threading.Lock()
+_trava_edicao = threading.RLock()   # uma edição (ou abertura de planilha salva) por vez
 _cache = {}              # (chave, lote) -> (quando, resultado)
 _jobs = {}               # id -> dados da consulta (andamento e resultado)
 _planilhas = {}          # id -> planilha tratada (andamento, abas, avisos)
@@ -105,6 +122,11 @@ def job_da_aba(chave):
 def tabela_html(d):
     """A tabela para a tela (até LINHAS_NA_TELA linhas), sem índice e com vazio no lugar de NaN."""
     return d.head(LINHAS_NA_TELA).to_html(index=False, na_rep="", border=0, classes="tabela", escape=True)
+
+
+@app.template_filter("data_hora")
+def data_hora(segundos):
+    return time.strftime("%d/%m/%Y %H:%M", time.localtime(segundos))
 
 
 # ---------------------------------------------------------------- páginas
@@ -180,6 +202,8 @@ def trata_planilha(p, conteudo):
     try:
         p["abas"], p["tem_nf"], p["erro"] = regras.processar(conteudo, engine(), ao_terminar=terminou)
         p["linhas"] = sum(len(t) for t in p["abas"].values())
+        edicao.prepara(p)
+        edicao.salvar({**p, "fim": time.time()})
     except ValueError as e:   # aba Export ou colunas faltando
         p["falha"] = f"Não consegui usar {p['origem']}: {e}"
     except Exception as e:  # noqa: BLE001
@@ -191,12 +215,85 @@ def limpa_planilhas():
     agora = time.time()
     with _trava:
         for guardadas in (_planilhas, _resumos):
-            for k in [k for k, p in guardadas.items() if agora - p["criado"] > JOB_TTL]:
+            for k in [k for k, p in guardadas.items() if agora - p.get("usado", p["criado"]) > JOB_TTL]:
                 del guardadas[k]
 
 
 def planilha_da_sessao():
-    return _planilhas.get(session.get("planilha", ""))
+    """A planilha aberta neste navegador: da memória ou, depois de 1 h parada ou de reabrir o app, da pasta salvas/."""
+    pid = session.get("planilha", "")
+    p = _planilhas.get(pid)
+    if p is None and pid:
+        with _trava_edicao:
+            p = _planilhas.get(pid) or edicao.abrir(pid)
+            if p:
+                with _trava:
+                    _planilhas[pid] = p
+    if p:
+        p["usado"] = time.time()
+    return p
+
+
+def lembra_planilha(pid):
+    session["planilha"] = pid
+    session.permanent = True   # continua valendo depois de fechar o navegador
+
+
+def celulas(col):
+    """Os textos de uma coluna para a tela: vazio no lugar de NaN, data sem segundos, inteiro sem .0."""
+    if pd.api.types.is_datetime64_any_dtype(col):
+        so_data = (col.dropna() == col.dropna().dt.normalize()).all()
+        return col.dt.strftime("%Y-%m-%d" if so_data else "%Y-%m-%d %H:%M").fillna("").tolist()
+    return ["" if pd.isna(v) else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v) for v in col]
+
+
+def grupo_html(t):
+    """Um agrupamento para a tela: uma linha só de cabeçalho (o nome das linhas no canto) e 1.234 com ponto."""
+    t = t.map(lambda v: f"{v:,}".replace(",", "."))
+    return t.rename_axis(index=None, columns=t.index.name).to_html(border=0, classes="tabela")
+
+
+def colunas_repetidas(d, filtrado):
+    """As colunas que não ajudam a decidir: com o mesmo valor em toda a aba ou vazias nas linhas do filtro. Saem só da
+    tela."""
+    fixas = ("Order", "SLA", "Status", *edicao.COLUNAS)
+    return [c for c in d.columns if c not in fixas
+            and (len(d) > 1 and d[c].nunique(dropna=False) <= 1 or filtrado[c].isna().all())]
+
+
+def tabela_editavel(p, aba, d):
+    """A tabela da tela com a caixa de marcar, a Order, as colunas editáveis e o resto (até LINHAS_NA_TELA linhas)."""
+    fora = {"Order", *edicao.COLUNAS, *colunas_repetidas(p["abas"][aba], d)}
+    d = d.head(LINHAS_NA_TELA)
+    cols = ["Order", *edicao.COLUNAS] + [c for c in d.columns if c not in fora]
+    e = html.escape
+    datas = {c for c in cols if pd.api.types.is_datetime64_any_dtype(d[c])}
+    partes = ['<table class="tabela editavel"><thead><tr><th class="marca-linha"><input type="checkbox" id="marca-todas" '
+              'title="Marcar as linhas da tela"></th>', *(f"<th>{e(str(c))}</th>" for c in cols), "</tr></thead><tbody>"]
+    for i, linha in zip(d.index, zip(*(celulas(d[c]) for c in cols))):
+        partes.append(f'<tr data-i="{i}"><td class="marca-linha"><input type="checkbox" aria-label="Marcar a linha"></td>')
+        for c, v in zip(cols, linha):
+            if c in edicao.COLUNAS:
+                partes.append(f'<td class="ed{" editada" if edicao.editada(p, aba, i, c) else ""}" data-col="{c}">{e(v)}</td>')
+            elif c in datas and v:   # 24/12/26 09:51; data-v guarda 2026-12-24 09:51, para ordenar
+                dia, _, hora = v.partition(" ")
+                partes.append(f'<td data-v="{v}"><span class="data">{dia[8:]}/{dia[5:7]}/{dia[2:4]}</span> {hora}</td>')
+            else:
+                partes.append(f"<td{' class=order' if c == 'Order' else ''}>{e(v)}</td>")
+        partes.append("</tr>")
+    return "".join(partes) + "</tbody></table>"
+
+
+JUSTIFICATIVAS_DAS_REGRAS = ["Atraso Operacional - Picking", regras.PACK_PUTWALL, regras.PACK_AUDITORIA, "Sem nota",
+                             "Sem Marketplace", "Impacto de nota", "Issue de Interface", "Shortage",
+                             "Pedido de Cancelamento", "Pedido de Divergência"]
+
+
+def opcoes_da_edicao(p):
+    """{coluna: valores} para as listas da edição: os das regras, as justificativas extras e os da planilha."""
+    fixas = {"Justificativa": JUSTIFICATIVAS_DAS_REGRAS + edicao.extras(), "Responsavel": regras.RESPONSAVEIS}
+    return {c: sorted({*fixas[c], *(v for d in p["abas"].values() for v in d[c].dropna().astype(str))}, key=str.lower)
+            for c in edicao.COLUNAS}
 
 
 def filtros_da_url():
@@ -238,13 +335,13 @@ def enviar_planilha():
         igual = next((p for p in _planilhas.values() if p["marca"] == marca and not p.get("falha")
                       and time.time() - p["criado"] < CACHE_TTL), None)
     if igual:
-        session["planilha"] = igual["id"]
+        lembra_planilha(igual["id"])
         return redirect(url_for("planilha"))
     p = {"id": uuid.uuid4().hex, "origem": origem, "marca": marca, "criado": time.time(), "feitos": 0, "fim": None,
          "abas": None, "tem_nf": True, "erro": None, "falha": None, "linhas": 0, "excel": {}}
     with _trava:
         _planilhas[p["id"]] = p
-    session["planilha"] = p["id"]
+    lembra_planilha(p["id"])
     threading.Thread(target=trata_planilha, args=(p, conteudo), daemon=True).start()
     return redirect(url_for("planilha"))
 
@@ -264,11 +361,12 @@ def planilha():
         abort(404)
     ctx = dict(pagina="planilha", p=p, aba=aba, abas_nomes=regras.ABAS, mensagem=request.args.get("msg"),
                tem_padrao=os.path.exists(PLANILHA_PADRAO), tem_teste=os.path.exists(PLANILHA_TESTE),
-               linhas_na_tela=LINHAS_NA_TELA)
+               linhas_na_tela=LINHAS_NA_TELA, salvas=edicao.listar())
     if p and p["fim"] and not p["falha"]:
+        ctx.update(alteradas=edicao.total_editadas(p), desfazer=len(p["historico"]))
         ctx["contagens"] = {a: len(t) for a, t in p["abas"].items()}
         if aba == "Agrupamentos":
-            ctx["agrupamentos"] = [(nome, [(t, d.to_html(border=0, classes="tabela", na_rep=""))
+            ctx["agrupamentos"] = [(nome, [(t, grupo_html(d))
                                            for t, d in regras.agrupamentos(dados).items()])
                                    for nome, dados in p["abas"].items()]
         else:
@@ -283,13 +381,120 @@ def planilha():
                 total=len(dados), linhas=len(filtrado),
                 sem_justificativa=int(filtrado["Justificativa"].isna().sum()) if len(dados) else 0,
                 packed=int((filtrado["Status"] == "Packed").sum()) if len(dados) else 0,
-                filtros=[(c, sorted(dados[c].dropna().astype(str).unique()), filtros.get(c, [])) for c in mostradas],
+                filtros=[(c, [regras.VAZIO] * bool(dados[c].isna().any()) + sorted(dados[c].dropna().astype(str).unique()),
+                          filtros.get(c, [])) for c in mostradas],
                 mais_colunas=[c for c in candidatas if c not in mostradas], colunas_extra=extra,
-                filtros_url={f"f:{c}": v for c, v in filtros.items()},
+                filtros_cru=filtros, filtros_url={f"f:{c}": v for c, v in filtros.items()},
                 etiquetas=[(c, v, url_sem(aba, extra, filtros, c, v)) for c, vs in filtros.items() for v in vs],
                 url_excel=url_for("excel_planilha", aba=aba, **{f"f:{c}": v for c, v in filtros.items()}),
-                nome=f"Tabela {aba}", html=tabela_html(filtrado) if len(filtrado) else "")
+                nome=f"Tabela {aba}", html=tabela_editavel(p, aba, filtrado) if len(filtrado) else "",
+                extras=edicao.extras(), orders=celulas(filtrado["Order"]), opcoes=opcoes_da_edicao(p), ocultas=colunas_repetidas(dados, filtrado), tamanho_maximo=edicao.TAMANHO_MAXIMO)
     return render_template("planilha.html", **ctx)
+
+
+@app.post("/planilha/abrir/<pid>")
+def abrir_planilha(pid):
+    if edicao.abrir(pid) is None:
+        return redirect(url_for("planilha", msg="Não achei essa planilha salva."))
+    lembra_planilha(pid)
+    return redirect(url_for("planilha"))
+
+
+def edita(acao):
+    """Roda acao(planilha, pedido em JSON) com a trava e devolve a resposta em JSON (erro: {"erro": mensagem})."""
+    pedido = request.get_json()
+    with _trava_edicao:
+        p = planilha_da_sessao()
+        if not p or not p["fim"] or p["falha"]:
+            return jsonify(erro="A planilha não está mais aberta. Recarregue a página."), 404
+        if pedido.get("planilha") != p["id"]:   # outra planilha foi aberta em outra guia
+            return jsonify(erro="Outra planilha foi aberta neste navegador. Recarregue a página."), 409
+        try:
+            return jsonify(acao(p, pedido))
+        except (KeyError, TypeError, ValueError) as e:
+            return jsonify(erro=str(e)), 400
+        except OSError as e:
+            return jsonify(erro=f"Não consegui gravar na pasta salvas: {e}"), 500
+
+
+@app.post("/planilha/editar")
+def editar_planilha():
+    """{"planilha", "aba", "celulas": [{"i", "col", "valor"}]} ou, para todas as linhas do filtro (também as que não
+    estão na tela), {"planilha", "aba", "filtros", "linhas": quantas a tela diz que são, "valores": {coluna: valor}}."""
+    def acao(p, pedido):
+        aba, extras = pedido["aba"], edicao.extras()
+        conhecidas = {j.lower(): j for j in extras + JUSTIFICATIVAS_DAS_REGRAS}
+
+        def escrita(col, valor):   # "sem NOTA" vira "Sem nota": a mesma justificativa não se divide na Agregação
+            if col == "Responsavel":
+                return regras.grafia_responsavel(valor)
+            v = edicao.texto(valor) if isinstance(valor, str) else None
+            return conhecidas.get(v.lower(), valor) if v and col == "Justificativa" else valor
+
+        def aplica(pedidos):
+            r = edicao.editar(p, [(a, i, c, escrita(c, v)) for a, i, c, v in pedidos])
+            novas = {}
+            for c in r["celulas"]:
+                if c["col"] == "Justificativa" and c["valor"] and c["valor"].lower() not in conhecidas:
+                    novas.setdefault(c["valor"].lower(), c["valor"])
+            if novas:   # fora das regras: fica na lista das próximas planilhas
+                edicao.grava_extras(extras + list(novas.values()))
+                r.update(lista_de_justificativas(p))
+            return r
+
+        if "celulas" in pedido:
+            return aplica([(aba, c["i"], c["col"], c["valor"]) for c in pedido["celulas"]])
+        d = regras.filtrar(p["abas"][aba], pedido["filtros"])
+        if len(d) != pedido["linhas"]:
+            raise ValueError("as linhas deste filtro mudaram com as edições. Recarregue a página e aplique de novo")
+        return aplica([(aba, int(i), c, v) for i in d.index for c, v in pedido["valores"].items()])
+    return edita(acao)
+
+
+def lista_de_justificativas(p):
+    return {"extras": edicao.extras(), "opcoes": opcoes_da_edicao(p)["Justificativa"]}
+
+
+@app.post("/planilha/justificativas")
+def mudar_justificativas():
+    """{"planilha", "adicionar": texto} ou {"planilha", "remover": texto}: a lista das que estão fora das regras.
+    Remover tira só da lista; as células que já usam a justificativa não mudam."""
+    def acao(p, pedido):
+        extras = edicao.extras()
+        nova = edicao.texto(pedido.get("adicionar"))
+        if nova:
+            if len(nova) > edicao.TAMANHO_MAXIMO:
+                raise ValueError(f"o texto passa de {edicao.TAMANHO_MAXIMO} caracteres")
+            if nova.lower() in {j.lower() for j in extras + JUSTIFICATIVAS_DAS_REGRAS}:
+                raise ValueError("essa justificativa já está na lista")
+            edicao.grava_extras(extras + [nova])
+        elif pedido.get("remover") in extras:
+            edicao.grava_extras([j for j in extras if j != pedido["remover"]])
+        return lista_de_justificativas(p)
+    return edita(acao)
+
+
+@app.post("/planilha/desfazer")
+def desfazer_planilha():
+    return edita(lambda p, _: edicao.desfazer(p))
+
+
+@app.post("/planilha/agregar")
+def agregar_planilha():
+    """Leva a planilha aberta, com as edições, para a página Agregação."""
+    p = planilha_da_sessao()
+    if not p or not p["fim"] or p["falha"]:
+        return redirect(url_for("planilha"))
+    with _trava_edicao:
+        partes = regras.partes_do_resumo(list(p["abas"].values()))
+    agora = time.time()
+    r = {"id": uuid.uuid4().hex, "pagina": "agregacao", "origem": p["origem"], "marca": None, "criado": agora,
+         "partes": partes, "feitos": 3, "fim": agora, "tratada": True, "pronta": True, "erro": None, "falha": None,
+         "excel": None}
+    with _trava:
+        _resumos[r["id"]] = r
+    session["agregacao"] = r["id"]
+    return redirect(url_for("resumo", pagina="agregacao"))
 
 
 @app.get("/planilha/excel")
@@ -299,8 +504,9 @@ def excel_planilha():
         abort(404)
     aba = request.args.get("aba") if request.args.get("aba") in regras.ABAS else regras.ABAS[0]
     filtros = filtros_da_url()
-    chave = (aba, tuple(sorted((c, tuple(v)) for c, v in filtros.items())))
-    if chave not in p["excel"]:   # cada combinação de aba + filtros montada uma vez
+    chave = (p["versao"], aba, tuple(sorted((c, tuple(v)) for c, v in filtros.items())))
+    if chave not in p["excel"]:   # cada combinação de aba + filtros montada uma vez (de novo depois de editar)
+        p["excel"] = {k: v for k, v in p["excel"].items() if k[0] == chave[0]}
         p["excel"][chave] = regras.excel_abas({**p["abas"], aba: regras.filtrar(p["abas"][aba], filtros)})
     return send_file(io.BytesIO(p["excel"][chave]), as_attachment=True,
                      download_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
@@ -373,14 +579,14 @@ def resumo(pagina):
         d = r["partes"][aba]
         if tratada:
             resp = d["Responsavel"].value_counts()
-            cartoes = [("DHL", int(resp.get("DHL", 0))), ("Adidas", int(resp.get("Adidas", 0))),
+            cartoes = [("Dhl", int(resp.get("Dhl", 0))), ("Adidas", int(resp.get("Adidas", 0))),
                        ("Sem justificativa", int(d["Justificativa"].isna().sum()))]
         else:
             cartoes = [(s, int(n)) for s, n in d["Status"].value_counts().head(3).items()]
         ctx.update(contagens={a: len(t) for a, t in r["partes"].items()}, pedidos=len(d),
                    tem_pecas="Peças" in d.columns, pecas=int(d["Peças"].sum()) if "Peças" in d.columns else 0,
                    cartoes=cartoes,
-                   grupos=[(t, g.to_html(border=0, classes="tabela")) for t, g in regras.resumo(d, medida, tratada).items()])
+                   grupos=[(t, grupo_html(g)) for t, g in regras.resumo(d, medida, tratada).items()])
     return render_template("resumo.html", **ctx)
 
 

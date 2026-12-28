@@ -23,12 +23,48 @@ document.querySelectorAll(".tabela-cartao table.tabela").forEach((tabela) => {
   });
 });
 
-// Tabela sem rolagem para o lado: se as palavras inteiras não cabem, deixa quebrar dentro delas
+// Alinhamento: coluna de números à direita (título e valores) e título que só quebra entre palavras ou depois do _
+document.querySelectorAll(".tabela-cartao table.tabela").forEach((tabela) => {
+  const linhas = [...tabela.tBodies[0].rows];
+  tabela.querySelectorAll("thead th").forEach((th, i) => {
+    if (!th.children.length) {
+      const partes = th.textContent.split("_");
+      th.replaceChildren(...partes.flatMap((p, k) => (k < partes.length - 1 ? [`${p}_`, document.createElement("wbr")] : [p])));
+    }
+    const valores = linhas.map((tr) => tr.cells[i]?.textContent.trim() ?? "").filter(Boolean);
+    if (valores.every((v) => v.length <= 10)) linhas.forEach((tr) => tr.cells[i]?.classList.add("curta"));
+    if (valores.length && valores.every((v) => /^-?\d{1,7}(\.\d+)?$/.test(v))) {
+      th.classList.add("num");
+      linhas.forEach((tr) => tr.cells[i]?.classList.add("num"));
+    }
+  });
+});
+
+// Tabela sem rolagem para o lado: se não cabe, quebra dentro das palavras das células; em último caso, nos títulos
+// Na tabela editável, antes disso, saem da tela as colunas menos usadas, uma a uma, até caber
+const MENOS_USADAS = ["Dias a adicionar SLA", "npgi", "Data de criação", "Criteria Order", "canal", "Tipo", "Data base",
+                      "Data NF", "packed", "Detalhe_Analise"];
+const semEspaco = document.head.appendChild(document.createElement("style"));
+const escondeColunas = (r, t) => {
+  const titulos = [...t.tHead.rows[0].cells].map((th) => th.textContent), fora = [];
+  semEspaco.textContent = "";
+  for (const nome of MENOS_USADAS) {
+    if (r.scrollWidth <= r.clientWidth + 1) break;
+    const i = titulos.indexOf(nome);
+    if (i < 0) continue;
+    fora.push(nome);
+    semEspaco.textContent += `table.editavel tr > :nth-child(${i + 1}) { display: none; }`;
+  }
+  const aviso = document.getElementById("sem-espaco");
+  if (aviso) aviso.textContent = fora.length ? `Sem espaço nesta largura (recolha o menu ou aumente a janela para ver): ${fora.join(", ")}.` : "";
+};
 const aperta = () => document.querySelectorAll(".tabela-cartao .rolagem").forEach((r) => {
   const t = r.querySelector("table");
   if (!t) return;
-  t.classList.remove("apertada");
+  t.classList.remove("apertada", "muito-apertada");
+  if (t.classList.contains("editavel")) escondeColunas(r, t);
   if (r.scrollWidth > r.clientWidth + 1) t.classList.add("apertada");
+  if (r.scrollWidth > r.clientWidth + 1) t.classList.add("muito-apertada");
 });
 aperta();
 addEventListener("resize", aperta);
@@ -98,7 +134,7 @@ document.querySelectorAll(".tabela-cartao table.tabela").forEach((tabela) => {
       ths.forEach((x) => x.classList.remove("asc", "desc"));
       th.classList.add(asc ? "asc" : "desc");
       const corpo = tabela.querySelector("tbody");
-      const valor = (tr) => tr.children[i]?.textContent.trim() ?? "";
+      const valor = (tr) => tr.children[i]?.dataset.v ?? tr.children[i]?.textContent.trim() ?? "";
       const linhas = [...corpo.rows];
       const numerico = linhas.every((tr) => valor(tr) === "" || !isNaN(Number(valor(tr))));
       linhas.sort((a, b) => {

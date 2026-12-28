@@ -7,6 +7,9 @@
   {% else %}Envie a planilha para aplicar as regras de justificativa.{% endif %}
 {% endblock %}
 {% block acoes %}
+  {% if p and p.fim and not p.falha %}
+    <form method="post" action="{{ url_for('agregar_planilha') }}"><button type="submit" class="botao secundario">Ver na Agregação</button></form>
+  {% endif %}
   {% if p and p.fim and not p.falha and aba != 'Agrupamentos' and total %}
     <a class="botao" href="{{ url_excel }}"><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg> Baixar Excel</a>
   {% endif %}
@@ -31,6 +34,19 @@
       {% if tem_teste %}<button type="submit" class="botao fantasma" name="origem" value="teste">Usar a planilha de teste</button>{% endif %}
     </div>
   </form>
+  {% if salvas %}
+    <div class="salvas">
+      <strong>Planilhas salvas</strong>
+      {% for s in salvas %}
+        <form method="post" action="{{ url_for('abrir_planilha', pid=s.id) }}">
+          <button type="submit" class="salva {{ 'aberta' if p and p.id == s.id else '' }}">
+            <span>{{ s.origem }}</span>
+            <small>{{ s.criado|data_hora }} · {{ '{:,}'.format(s.linhas).replace(',', '.') }} linhas · {{ s.alteracoes }} {{ 'alteração' if s.alteracoes == 1 else 'alterações' }}{{ ' · aberta' if p and p.id == s.id else '' }}</small>
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  {% endif %}
 </details>
 
 {% if p and not p.fim %}
@@ -78,11 +94,11 @@
         <small>{% if linhas != total %}de {{ '{:,}'.format(total).replace(',', '.') }} (filtrado){% else %}todas as linhas da aba{% endif %}</small>
       </div>
       <div class="indicador alerta-num">
-        <span>Sem justificativa</span><strong>{{ '{:,}'.format(sem_justificativa).replace(',', '.') }}</strong>
+        <span>Sem justificativa</span><strong id="n-sem">{{ '{:,}'.format(sem_justificativa).replace(',', '.') }}</strong>
         <small>{{ ((100 * sem_justificativa / linhas) if linhas else 0)|round|int }}% das linhas</small>
       </div>
       <div class="indicador ok-num">
-        <span>Com justificativa</span><strong>{{ '{:,}'.format(linhas - sem_justificativa).replace(',', '.') }}</strong>
+        <span>Com justificativa</span><strong id="n-com">{{ '{:,}'.format(linhas - sem_justificativa).replace(',', '.') }}</strong>
         <small>{{ ((100 * (linhas - sem_justificativa) / linhas) if linhas else 0)|round|int }}% das linhas</small>
       </div>
       <div class="indicador">
@@ -127,8 +143,38 @@
       </div>
     {% endif %}
 
+    {% if html %}
+    <section class="cartao edicao" id="edicao">
+      <div class="edicao-lote">
+        <strong id="marcadas">Nenhuma linha marcada</strong>
+        <button type="button" class="limpar" id="marca-filtro" data-linhas="{{ linhas }}" {{ 'hidden' if linhas <= linhas_na_tela else '' }}>Marcar as {{ '{:,}'.format(linhas).replace(',', '.') }} do filtro</button>
+        <input type="text" id="lote-just" list="op-Justificativa" maxlength="{{ tamanho_maximo }}" placeholder="Justificativa" aria-label="Justificativa para as linhas marcadas">
+        <input type="text" id="lote-resp" list="op-Responsavel" maxlength="{{ tamanho_maximo }}" placeholder="Responsável" aria-label="Responsável para as linhas marcadas">
+        <button type="button" class="botao pequeno" id="lote-aplicar" disabled>Aplicar nas marcadas</button>
+        <button type="button" class="botao secundario pequeno" id="lote-limpar" disabled>Apagar das marcadas</button>
+        <button type="button" class="botao secundario pequeno" id="orders-copiar" title="Separadas por vírgula: das linhas marcadas ou, sem nenhuma marcada, de todo o filtro">Copiar orders</button>
+        <span class="edicao-estado"><span id="estado">{{ alteradas }} {{ 'célula alterada' if alteradas == 1 else 'células alteradas' }}</span>
+        <button type="button" class="botao secundario pequeno" id="desfazer" {{ '' if desfazer else 'disabled' }}>Desfazer</button></span>
+      </div>
+      <details class="extras">
+        <summary>Justificativas fora das regras (<span id="extras-n">0</span>)</summary>
+        <div class="extras-lista" id="extras"></div>
+        <div class="edicao-lote">
+          <input type="text" id="extra-nova" maxlength="{{ tamanho_maximo }}" placeholder="Nova justificativa" aria-label="Nova justificativa">
+          <button type="button" class="botao secundario pequeno" id="extra-adicionar">Adicionar</button>
+          <small>As que você digitar na tabela entram aqui sozinhas. Remover tira só da lista: as células não mudam.</small>
+        </div>
+      </details>
+      <p class="nota">Clique em Justificativa ou Responsavel e digite, como no Excel: Enter desce, Tab vai para o lado, Shift ou arrastar seleciona várias, Ctrl+C e Ctrl+V copiam e colam, Ctrl+D repete para baixo, Delete apaga, Ctrl+Z desfaz. Tudo é salvo na hora.{% if ocultas %}<br>Fora da tela, por estarem vazias nestas linhas ou iguais em toda a aba (o Excel tem todas): {{ ocultas|join(', ') }}.{% endif %}</p>
+      <p class="nota" id="sem-espaco"></p>
+      {% for col, valores in opcoes.items() %}<datalist id="op-{{ col }}">{% for v in valores %}<option value="{{ v }}">{% endfor %}</datalist>{% endfor %}
+      <script type="application/json" id="edicao-dados">{{ {'planilha': p.id, 'aba': aba, 'filtros': filtros_cru, 'editar': url_for('editar_planilha'), 'desfazer': url_for('desfazer_planilha'), 'alteradas': alteradas, 'maximo': tamanho_maximo, 'orders': orders, 'extras': extras, 'justificativas': url_for('mudar_justificativas')}|tojson }}</script>
+    </section>
+    {% endif %}
+
     {% set nome = 'Tabela ' + aba %}
     {% include "_tabela.html" %}
   {% endif %}
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='editor.js') }}"></script>{% endblock %}

@@ -9,6 +9,8 @@
 *.zip
 # a planilha de teste (dados inventados) pode ir
 !exemplos/planilha_teste.xlsx
+# planilhas editadas no navegador (Flask)
+salvas/
 # ambiente Python
 .venv/
 __pycache__/

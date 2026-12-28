@@ -60,6 +60,14 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
 - **Agregação** (só no Flask): os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
   Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
   o banco nem preenche o que ficou vazio.
+- **Editar no navegador** (na Planilha tratada, só no Flask): `Justificativa` e `Responsavel` são editáveis como no Excel
+  (digitar, Enter/Tab, seleção com Shift ou arrastando, Ctrl+C/V, Ctrl+D, Delete, Ctrl+Z). As caixas marcam linhas para
+  aplicar a mesma justificativa em todas; o botão **Copiar orders** copia as orders separadas por vírgula (das linhas marcadas
+  ou, sem nenhuma marcada, de todo o filtro). Vale qualquer texto: as justificativas
+  **fora das regras** ficam guardadas e aparecem como sugestão nas próximas planilhas (dá para adicionar e remover); o
+  filtro *(vazio)* mostra as que faltam. As alteradas ficam destacadas, saem no
+  **Baixar Excel** e vão para a Agregação pelo **Ver na Agregação**. Cada alteração é gravada na hora na pasta `salvas/`
+  (fora do git); reabra por **Planilhas salvas**. O app não apaga essa pasta. Evite duas pessoas na mesma planilha.
 - **Consultar orders:** uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
   de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
   lembra a última consulta feita nela.
@@ -134,10 +142,10 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 |---|---|---|---|
 | Shipped | | Issue de Interface | Adidas |
 | Loaded | | Impacto de nota | Adidas |
-| Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | DHL |
-| Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall (B2B: Packing auditoria) | DHL |
+| Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | Dhl |
+| Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall (B2B: Packing auditoria) | Dhl |
 | Cancelled | | Pedido de Cancelamento | Adidas |
-| Shortage | | Shortage | DHL |
+| Shortage | | Shortage | Dhl |
 | Released | | (regra pendente) | |
 
 **3. Packed, nesta sequência**
@@ -196,6 +204,7 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 rotina_01.py      o app Streamlit (as telas)
 app_flask.py      o app Flask (as telas); templates/ e static/ são o HTML, o CSS e o JavaScript dele
 regras.py         a planilha tratada: leitura, separação por SLA, regras, agrupamentos e Excel (usado pelos dois apps)
+edicao.py         a edição da planilha tratada no navegador e a gravação em salvas/ (Flask)
 banco.py          a conexão com o banco e o certificado SSL (usado pelos dois apps)
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)

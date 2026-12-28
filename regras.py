@@ -18,6 +18,7 @@ import packed
 
 COLUNAS_OBRIGATORIAS = ['Order', 'SLA', 'Status', 'Detalhe_Analise', 'Justificativa', 'Responsavel', 'Peças']
 ABAS = ("B2C", "ECOM PERSONA", "B2B")
+RESPONSAVEIS = ('Dhl', 'Adidas')
 PACK_PUTWALL = 'Atraso operacional - Packing putwall'      # B2C e ECOM PERSONA
 PACK_AUDITORIA = 'Atraso operacional - Packing auditoria'  # B2B
 
@@ -37,6 +38,11 @@ def separa_por_sla(export):
     eh_b2c = sla.isin(['ECOM PURE', 'ECOM PP', 'SAC'])
     eh_persona = sla == 'ECOM PERSONA'
     return export[eh_b2c].copy(), export[eh_persona].copy(), export[~eh_b2c & ~eh_persona].copy()
+
+
+def grafia_responsavel(v):
+    """"DHL" ou "dhl" viram "Dhl" (e o mesmo com Adidas); outro texto fica como está."""
+    return next((r for r in RESPONSAVEIS if isinstance(v, str) and v.strip().lower() == r.lower()), v)
 
 
 def nova_coluna(df, nome, mascara=None, valores=None):
@@ -131,12 +137,12 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
 
     df.loc[vazio() & (df['Status'] == 'Loaded'), ['Justificativa','Responsavel']] = ['Impacto de nota', 'Adidas']
 
-    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'DHL']
-    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = [just_pack, 'DHL']
+    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'Dhl']
+    df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = [just_pack, 'Dhl']
 
     df.loc[vazio() & (df['Status'] == 'Cancelled'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
 
-    df.loc[vazio() & (df['Status'] == 'Shortage'), ['Justificativa','Responsavel']] = ['Shortage', 'DHL']
+    df.loc[vazio() & (df['Status'] == 'Shortage'), ['Justificativa','Responsavel']] = ['Shortage', 'Dhl']
 
     # Released: regra pendente
 
@@ -194,6 +200,7 @@ def processar(conteudo, engine, ao_terminar=None):
 
 def processar_tabela(export, engine, ao_terminar=None):
     """O mesmo que processar, com a planilha já lida e com as colunas obrigatórias."""
+    export = export[export['SLA'].notna() | export['Status'].notna()]   # sem o rodapé da exportação (Total, filtros)
     partes = dict(zip(ABAS, separa_por_sla(export)))
     opcoes = {"B2C": {}, "ECOM PERSONA": {},
               "B2B": dict(just_pack=PACK_AUDITORIA, formula=packed.formula_b2b, com_local_packing=True)}
@@ -253,7 +260,12 @@ def ler_resumo(conteudo):
             raise ValueError(f"nenhuma aba tem as colunas {', '.join(precisa)}")
         usar = ['Export'] if 'Export' in servem else [n for n in servem if n in ABAS] or servem[:1]
         lidas = [x.parse(n) for n in usar]
-    d = pd.concat([t for t in lidas if not t.empty] or lidas[:1], ignore_index=True)
+    return partes_do_resumo(lidas)
+
+
+def partes_do_resumo(tabelas):
+    """As tabelas (da planilha enviada ou da planilha tratada aberta no app) juntas e prontas para agrupar."""
+    d = pd.concat([t for t in tabelas if not t.empty] or tabelas[:1], ignore_index=True)
     d = d[d['SLA'].notna() | d['Status'].notna()].copy()
     if 'Peças' in d.columns:
         d['Peças'] = pd.to_numeric(d['Peças'], errors='coerce')
@@ -263,6 +275,8 @@ def ler_resumo(conteudo):
     for c in {'Justificativa', 'Responsavel', 'Análise'} & set(d.columns):   # digitadas à mão: só espaços = vazio
         t = d[c].astype(object).where(d[c].notna(), '').astype(str).str.strip()
         d[c] = t.where(t != '', None)
+    if 'Responsavel' in d.columns:   # planilha antiga ou digitada com DHL: conta junto com Dhl
+        d['Responsavel'] = d['Responsavel'].map(grafia_responsavel).astype(object)
     if 'Data base' in d.columns:   # ano primeiro: a ordem do texto é a ordem das datas
         d['Data base'] = pd.to_datetime(d['Data base'], errors='coerce', format='mixed').dt.strftime('%Y-%m-%d')
     for c in {c for par in GRUPOS_RESUMO.values() for c in par} & set(d.columns):
@@ -351,11 +365,16 @@ def excel_abas(abas):
     return buf.getvalue()
 
 
+VAZIO = "(vazio)"
+
+
 def filtrar(dados, filtros):
-    """As linhas cujos valores (como texto) estão nos escolhidos de cada coluna: {coluna: [valores]}."""
+    """As linhas cujos valores (como texto) estão nos escolhidos de cada coluna: {coluna: [valores]}. VAZIO escolhe as
+    células sem valor."""
     for col, valores in filtros.items():
         if col in dados.columns and valores:
-            dados = dados[dados[col].astype(str).isin(valores)]
+            vazia = dados[col].isna()
+            dados = dados[(~vazia & dados[col].astype(str).isin(valores)) | (vazia & (VAZIO in valores))]
     return dados
 
 

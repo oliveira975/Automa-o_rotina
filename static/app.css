@@ -203,10 +203,15 @@ details.envio > summary svg { color: var(--marca); }
 .tabela-cartao .rolagem { max-height: 70vh; overflow-x: hidden; }
 .tabela-cartao table.tabela { font-size: 11px; line-height: 1.35; }
 .tabela-cartao table.tabela th, .tabela-cartao table.tabela td { padding: 5px 6px; overflow-wrap: break-word; }
-.tabela-cartao table.tabela th { font-size: 10px; letter-spacing: .2px; line-height: 1.25; overflow-wrap: anywhere; }
+.tabela-cartao table.tabela th { font-size: 10px; letter-spacing: .2px; line-height: 1.25; overflow-wrap: normal; }
+.tabela-cartao table.tabela td { vertical-align: middle; }
+.tabela-cartao table.tabela .num { text-align: right; padding-right: 12px; }
+.tabela-cartao table.tabela .data { white-space: nowrap; }
+.tabela-cartao table.tabela:not(.muito-apertada) td.curta { white-space: nowrap; }
+.tabela-cartao table.tabela.muito-apertada th { overflow-wrap: anywhere; }
 /* muitas colunas para a largura: as células também quebram no meio da palavra (o app.js liga quando precisa) */
 .tabela-cartao table.tabela.apertada td { overflow-wrap: anywhere; }
-.tabela-cartao table.tabela.apertada td:first-child { overflow-wrap: normal; }   /* a order fica inteira */
+.tabela-cartao table.tabela.apertada td:first-child, .tabela-cartao table.tabela.apertada td.order { overflow-wrap: normal; }   /* a order fica inteira */
 table.tabela { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.8px; font-variant-numeric: tabular-nums; }
 table.tabela th { position: sticky; top: 0; z-index: 1; padding: 9px 10px; text-align: left; vertical-align: bottom;
                   font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--texto-2);
@@ -223,8 +228,10 @@ table.tabela tbody tr:last-child td { border-bottom: 0; }
 .grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .grade .largo { grid-column: 1 / -1; }
 .calor table.tabela th { cursor: default; text-transform: none; letter-spacing: 0; font-size: 12px; }
-.calor table.tabela td { text-align: right; }
-.calor table.tabela tbody th { position: static; text-align: left; font-weight: 600; color: var(--texto); background: var(--superficie); }
+.calor table.tabela td { text-align: right; vertical-align: middle; }
+.calor table.tabela thead th { text-align: right; }   /* o título em cima do número */
+.calor table.tabela thead th:first-child { width: 28%; text-align: left; }
+.calor table.tabela tbody th { position: static; text-align: left; vertical-align: middle; font-weight: 600; color: var(--texto); background: var(--superficie); }
 .calor table.tabela tbody tr:last-child th, .calor table.tabela tbody tr:last-child td,
 .calor table.tabela td:last-child { font-weight: 700; }
 .calor table.tabela tbody tr:nth-child(even) td { background: transparent; }
@@ -268,3 +275,37 @@ table.tabela tbody tr:last-child td { border-bottom: 0; }
   .tabela-cartao table.tabela td:empty::after { content: "—"; color: var(--texto-3); }
 }
 @media (max-width: 860px) { .recolher { display: none; } [data-menu="recolhido"] .lateral .rotulo { display: inline; } }
+
+/* edição da planilha no navegador (editor.js) */
+.edicao { padding: 14px 18px; }
+.edicao-lote { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.edicao-lote input { font: inherit; padding: 6px 10px; color: var(--texto); background: var(--superficie); border: 1px solid var(--borda-forte); border-radius: var(--raio-p); outline: none; }
+.edicao-lote input:focus { border-color: var(--marca); box-shadow: 0 0 0 4px var(--marca-suave); }
+#lote-just { width: 270px; } #lote-resp { width: 130px; }
+.edicao-estado { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--texto-2); font-size: 12.5px; }
+#estado.falhou { color: var(--erro); font-weight: 600; }
+button.limpar { padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; color: var(--marca-texto); }
+button.limpar[hidden] { display: none; }
+.botao:disabled { opacity: .45; cursor: not-allowed; }
+.marca-linha { width: 26px; text-align: center !important; cursor: default !important; }
+.marca-linha input { accent-color: var(--marca); }
+table.editavel { user-select: none; }
+.tabela-cartao table.editavel td.ed { position: relative; min-width: 76px; cursor: cell; border-left: 1px solid var(--borda); border-right: 1px solid var(--borda); }
+.tabela-cartao table.editavel td.ed[data-col="Justificativa"] { min-width: 140px; }
+table.tabela.editavel tbody td.editada { background: var(--aviso-suave); font-weight: 600; }
+table.tabela.editavel tbody td.selecionada { background: var(--marca-suave); }
+table.tabela.editavel tbody td.ativa { box-shadow: inset 0 0 0 2px var(--marca); }
+td.ed input { position: absolute; inset: 0; z-index: 2; width: 100%; min-height: 100%; padding: 3px 5px; font: inherit; color: var(--texto); background: var(--superficie); border: 2px solid var(--marca); outline: none; }
+.tabela-cartao .rolagem:focus { outline: none; border-color: var(--marca); }
+.salvas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--borda); }
+.salvas > strong { width: 100%; font-size: 13px; color: var(--texto-2); }
+.salva { display: flex; flex-direction: column; padding: 8px 12px; font: inherit; text-align: left; color: var(--texto); background: var(--superficie-2); border: 1px solid var(--borda); border-radius: var(--raio-p); cursor: pointer; }
+.salva:hover, .salva.aberta { border-color: var(--marca); }
+.salva small { color: var(--texto-3); }
+.extras { margin-top: 10px; font-size: 13px; }
+.extras > summary { cursor: pointer; font-weight: 600; color: var(--texto-2); }
+.extras small { color: var(--texto-3); }
+.extras-lista { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.extras-lista .etiqueta { border: 0; font-family: inherit; cursor: pointer; }
+#extra-nova { width: 270px; }
+#sem-espaco:empty { display: none; }
