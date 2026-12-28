@@ -1,7 +1,10 @@
-"""Rotina V330 em Flask (o app Streamlit, rotina_01.py, continua ao lado), com duas páginas:
+"""Rotina V330 em Flask (o app Streamlit, rotina_01.py, continua ao lado), com quatro páginas:
 
   Planilha tratada   upload da planilha, as regras aplicadas (regras.py) e as tabelas B2C, ECOM PERSONA e B2B com
                      filtros, os agrupamentos e o Excel com as três abas
+  Resumo do dia      upload da planilha do dia e os agrupamentos dela; as regras rodam (com o
+                     banco) e entram os agrupamentos de justificativa
+  Agregação          upload da planilha já tratada (o Excel baixado, com os ajustes) e só os agrupamentos, sem banco
   Consultar orders   uma aba por consulta (consultas.py), sem depender da planilha
 
 Usa as mesmas regras e consultas do Streamlit (regras.py, consultas.py, packed.py, pasta sql/) e a mesma conexão
@@ -42,9 +45,10 @@ _trava = threading.Lock()
 _cache = {}              # (chave, lote) -> (quando, resultado)
 _jobs = {}               # id -> dados da consulta (andamento e resultado)
 _planilhas = {}          # id -> planilha tratada (andamento, abas, avisos)
+_resumos = {}            # id -> planilha do Resumo do dia ou da Agregação (as partes e o Excel)
 PLANILHA_PADRAO = os.path.join(banco.PASTA_PROJETO, "Base Justificativa peças.xlsx")
 PLANILHA_TESTE = os.path.join(banco.PASTA_PROJETO, "exemplos", "planilha_teste.xlsx")   # dados inventados
-FILTROS_PADRAO = ["Status", "Type", "Justificativa", "Responsavel", "Cliente", "Tipo", "Análise", "Shortage OLPN"]
+FILTROS_PADRAO = ["Status", "Type", "Justificativa", "Responsavel", "Cliente", "Tipo", "Análise"]
 
 
 def engine():
@@ -186,8 +190,9 @@ def trata_planilha(p, conteudo):
 def limpa_planilhas():
     agora = time.time()
     with _trava:
-        for k in [k for k, p in _planilhas.items() if agora - p["criado"] > JOB_TTL]:
-            del _planilhas[k]
+        for guardadas in (_planilhas, _resumos):
+            for k in [k for k, p in guardadas.items() if agora - p["criado"] > JOB_TTL]:
+                del guardadas[k]
 
 
 def planilha_da_sessao():
@@ -205,23 +210,29 @@ def url_sem(aba, extra, filtros, col, valor):
     return url_for("planilha", aba=aba, col=extra, **{k: v for k, v in resto.items() if v})
 
 
-@app.post("/planilha")
-def enviar_planilha():
-    limpa_planilhas()
+def planilha_enviada():
+    """(conteúdo, origem) da planilha do formulário: a enviada, a da pasta ou a de teste. ValueError se não veio."""
     escolha = request.form.get("origem")
     if escolha in ("pasta", "teste"):
         arq = PLANILHA_PADRAO if escolha == "pasta" else PLANILHA_TESTE
         if not os.path.exists(arq):
-            return redirect(url_for("planilha", msg=f"Não achei {os.path.relpath(arq, banco.PASTA_PROJETO)}."))
+            raise ValueError(f"Não achei {os.path.relpath(arq, banco.PASTA_PROJETO)}.")
         with open(arq, "rb") as f:
-            conteudo = f.read()
-        origem = (f"{os.path.basename(arq)} (da pasta do projeto)" if escolha == "pasta"
-                  else "Planilha de teste (dados inventados)")
-    else:
-        f = request.files.get("planilha")
-        if not f or not f.filename:
-            return redirect(url_for("planilha", msg="Escolha a planilha (.xlsx) para enviar."))
-        conteudo, origem = f.read(), f.filename
+            return f.read(), (f"{os.path.basename(arq)} (da pasta do projeto)" if escolha == "pasta"
+                              else "Planilha de teste (dados inventados)")
+    f = request.files.get("planilha")
+    if not f or not f.filename:
+        raise ValueError("Escolha a planilha (.xlsx) para enviar.")
+    return f.read(), f.filename
+
+
+@app.post("/planilha")
+def enviar_planilha():
+    limpa_planilhas()
+    try:
+        conteudo, origem = planilha_enviada()
+    except ValueError as e:
+        return redirect(url_for("planilha", msg=str(e)))
     marca = hashlib.sha1(conteudo).hexdigest()
     with _trava:   # a mesma planilha tratada há menos de 10 min: aproveita (não consulta o banco de novo)
         igual = next((p for p in _planilhas.values() if p["marca"] == marca and not p.get("falha")
@@ -293,6 +304,95 @@ def excel_planilha():
         p["excel"][chave] = regras.excel_abas({**p["abas"], aba: regras.filtrar(p["abas"][aba], filtros)})
     return send_file(io.BytesIO(p["excel"][chave]), as_attachment=True,
                      download_name=f"V330_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ---------------------------------------------------------------- resumo do dia e agregação (a mesma tela)
+def trata_resumo(r):
+    def terminou(_aba):
+        r["feitos"] += 1
+    try:
+        r["partes"], r["erro"] = regras.tratar_resumo(r["partes"]["Geral"], engine(), ao_terminar=terminou)
+        r["tratada"] = True
+    except Exception as e:  # noqa: BLE001
+        r["falha"] = str(e)   # os agrupamentos da planilha continuam na tela
+    r["fim"] = time.time()
+
+
+@app.post("/<any(resumo, agregacao):pagina>")
+def enviar_resumo(pagina):
+    limpa_planilhas()
+    origem = "a planilha"
+    try:
+        conteudo, origem = planilha_enviada()
+    except ValueError as e:
+        return redirect(url_for("resumo", pagina=pagina, msg=str(e)))
+    marca = hashlib.sha1(conteudo).hexdigest()
+    with _trava:   # a mesma planilha há menos de 10 min: aproveita (não consulta o banco de novo)
+        igual = next((r for r in _resumos.values() if r["marca"] == marca and r["pagina"] == pagina and not r["falha"]
+                      and time.time() - r["criado"] < CACHE_TTL), None)
+    if igual:
+        session[pagina] = igual["id"]
+        return redirect(url_for("resumo", pagina=pagina))
+    try:
+        partes = regras.ler_resumo(conteudo)
+        if pagina == "agregacao":
+            regras.confere_tratada(partes["Geral"])
+    except Exception as e:  # noqa: BLE001
+        return redirect(url_for("resumo", pagina=pagina, msg=f"Não consegui usar {origem}: {e}"))
+    r = {"id": uuid.uuid4().hex, "pagina": pagina, "origem": origem, "marca": marca, "criado": time.time(), "partes": partes,
+         "feitos": 0, "fim": None, "tratada": False, "erro": None, "falha": None, "excel": None}
+    r["pronta"] = pagina == "agregacao" or regras.ja_tratada(partes["Geral"])   # já tratada: só agrupa, sem consultar o banco
+    if r["pronta"]:
+        r["tratada"], r["fim"] = True, time.time()
+    with _trava:
+        _resumos[r["id"]] = r
+    session[pagina] = r["id"]
+    if not r["pronta"]:
+        threading.Thread(target=trata_resumo, args=(r,), daemon=True).start()
+    return redirect(url_for("resumo", pagina=pagina))
+
+
+@app.get("/resumo/andamento/<rid>")
+def andamento_resumo(rid):
+    r = _resumos.get(rid) or abort(404)
+    return jsonify(feitos=r["feitos"], total=3, fim=bool(r["fim"]))
+
+
+@app.get("/<any(resumo, agregacao):pagina>")
+def resumo(pagina):
+    limpa_planilhas()
+    r = _resumos.get(session.get(pagina, ""))
+    aba, medida = request.args.get("aba", "Geral"), request.args.get("medida", "pedidos")
+    if aba not in ("Geral", *regras.ABAS) or medida not in regras.MEDIDAS:
+        abort(404)
+    ctx = dict(pagina=pagina, r=r, aba=aba, medida=medida, medidas=regras.MEDIDAS, mensagem=request.args.get("msg"),
+               tem_padrao=os.path.exists(PLANILHA_PADRAO), tem_teste=os.path.exists(PLANILHA_TESTE))
+    if r:
+        tratada = r["tratada"]   # lida antes das partes: a thread troca as partes e só depois marca tratada
+        d = r["partes"][aba]
+        if tratada:
+            resp = d["Responsavel"].value_counts()
+            cartoes = [("DHL", int(resp.get("DHL", 0))), ("Adidas", int(resp.get("Adidas", 0))),
+                       ("Sem justificativa", int(d["Justificativa"].isna().sum()))]
+        else:
+            cartoes = [(s, int(n)) for s, n in d["Status"].value_counts().head(3).items()]
+        ctx.update(contagens={a: len(t) for a, t in r["partes"].items()}, pedidos=len(d),
+                   tem_pecas="Peças" in d.columns, pecas=int(d["Peças"].sum()) if "Peças" in d.columns else 0,
+                   cartoes=cartoes,
+                   grupos=[(t, g.to_html(border=0, classes="tabela")) for t, g in regras.resumo(d, medida, tratada).items()])
+    return render_template("resumo.html", **ctx)
+
+
+@app.get("/<any(resumo, agregacao):pagina>/excel")
+def excel_resumo(pagina):
+    r = _resumos.get(session.get(pagina, "")) or abort(404)
+    if not r["fim"]:
+        abort(404)
+    if r["excel"] is None:
+        r["excel"] = regras.excel_resumo(r["partes"], r["tratada"])
+    return send_file(io.BytesIO(r["excel"]), as_attachment=True,
+                     download_name=f"{'Resumo' if pagina == 'resumo' else 'Agregacao'}_{pd.Timestamp.now():%Y-%m-%d_%H%M}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 

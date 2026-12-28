@@ -1,6 +1,6 @@
 """Página Consultar orders: uma consulta por aba, para uma lista de orders, sem depender da planilha.
 
-  Packed (os dois IFs), Packing B2B (local da OLPN), Marketplace, Pick/Pack, Activity tracking e Shortage OLPN:
+  Packed (os dois IFs), Packing B2B (local da OLPN), Marketplace, Pick/Pack e Activity tracking:
   as consultas das regras (packed.py);
   Cliente: sql/cliente_order.sql (Cliente, SLA e Canal).
 
@@ -200,11 +200,8 @@ def consulta_pickpack(conn, orders):
         return resultado({}, erros)
     r = base_orders(orders)
     if not t.empty:
-        lista = set(r["Order"])
-        t = t.assign(Order=t["ORDER_ID"].astype(str).where(t["ORDER_ID"].astype(str).isin(lista),
-                                                            t["ORIGINAL_ORDER_ID"].astype(str)))
         t = t.sort_values(["Order", "CREATED_TIMESTAMP"], ascending=[True, False])
-        ult = t.drop_duplicates("Order").set_index("Order")
+        ult = packed.tarefa_mais_recente(t).set_index("Order")
         r["Tarefa aberta (mais recente)"] = r["Order"].map(ult["TYPE_ID"])
         r["Criada em"] = r["Order"].map(ult["CREATED_TIMESTAMP"])
         r["Tarefas abertas"] = r["Order"].map(t.groupby("Order").size()).fillna(0).astype(int)
@@ -240,19 +237,6 @@ def consulta_atividades(conn, orders):
     return resultado({"Activity tracking por order": r, "Atividades": a}, erros)
 
 
-def consulta_shortage(conn, orders):
-    """Shortage OLPN: os cartons com shortage (totais por carton) e o resultado por order."""
-    erros = {}
-    m = tenta(erros, "Shortage no carton", lambda: packed.shortage_cartons(conn, orders))
-    if m is None:
-        return resultado({}, erros)
-    r = base_orders(orders)
-    r["Shortage OLPN"] = r["Order"].map(packed.shortage_por_order(m)).fillna("Sem shortage no carton")
-    if not m.empty:
-        r["Cartons com shortage"] = r["Order"].map(m.groupby("Order").size()).fillna(0).astype(int)
-    return resultado({"Shortage por order": r, "Cartons com shortage": m}, erros)
-
-
 def consulta_packing_b2b(conn, orders):
     """Packing B2B: o local atual dos cartons (OLPN) da order. É o que vai na coluna Análise das linhas Packing
     do B2B."""
@@ -282,8 +266,6 @@ CATALOGO = {
                               "Allocated.", consulta_pickpack),
     "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
                                         "última atividade e a última Criteria.", consulta_atividades),
-    "shortage": ("Shortage OLPN", "Os cartons com shortage (totais por carton) e o resultado por order: total (a gente "
-                                  "roda), inventário (item picked/picking) ou parcial.", consulta_shortage),
     "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas regras da Consulta1 (B2B), "
                            "com os campos de onde eles saem; e quantas orders por cliente.", consulta_cliente),
 }

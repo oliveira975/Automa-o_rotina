@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% macro num(n) %}{{ '{:,}'.format(n).replace(',', '.') }}{% endmacro %}
+{% block titulo %}{{ 'Agregação' if pagina == 'agregacao' else 'Resumo do dia' }}{% endblock %}
+{% block h1 %}{{ 'Agregação' if pagina == 'agregacao' else 'Resumo do dia' }}{% endblock %}
+{% block subtitulo %}{% if r %}{{ r.origem }} · {{ num(contagens['Geral']) }} pedidos{% if r.pronta %} · com as justificativas da planilha, sem consultar o banco{% endif %}{% elif pagina == 'agregacao' %}Envie a planilha já tratada (o Excel baixado, com os seus ajustes) para agrupar. Não consulta o banco.{% else %}Envie a planilha do dia: o app busca as justificativas no banco e agrupa.{% endif %}{% endblock %}
+{% block acoes %}
+  {% if r and r.fim %}<a class="botao" href="{{ url_for('excel_resumo', pagina=pagina) }}"><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg> Baixar Excel</a>{% endif %}
+{% endblock %}
+{% block conteudo %}
+
+<details class="cartao envio" {{ '' if r else 'open' }}>
+  <summary>
+    <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+    {{ 'Trocar a planilha' if r else ('Planilha já tratada' if pagina == 'agregacao' else 'Planilha do dia') }}
+  </summary>
+  <form method="post" action="{{ url_for('enviar_resumo', pagina=pagina) }}" enctype="multipart/form-data" class="form-planilha">
+    <label class="soltar">
+      <input type="file" name="planilha" accept=".xlsx">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg>
+      <strong>Arraste a planilha ou clique</strong>
+      <small data-padrao=".xlsx com as colunas Order, SLA e Status">.xlsx com as colunas Order, SLA e Status</small>
+    </label>
+    <div class="acoes-planilha">
+      <button type="submit" class="botao" name="origem" value="envio">Enviar e agrupar</button>
+      {% if tem_padrao and pagina == 'resumo' %}<button type="submit" class="botao secundario" name="origem" value="pasta">Usar a da pasta do projeto</button>{% endif %}
+      {% if tem_teste and pagina == 'resumo' %}<button type="submit" class="botao fantasma" name="origem" value="teste">Usar a planilha de teste</button>{% endif %}
+    </div>
+  </form>
+</details>
+
+{% if r and not r.fim %}
+  <section class="cartao andamento" id="andamento" data-url="{{ url_for('andamento_resumo', rid=r.id) }}" data-rotulo="Aba">
+    <div class="andamento-topo"><span class="girando"></span><strong>Buscando as justificativas no banco…</strong></div>
+    <div class="barra"><div style="width: {{ (100 * r.feitos / 3)|round }}%"></div></div>
+    <small id="texto-andamento">Aba {{ r.feitos }} de 3 · pode levar alguns minutos; os agrupamentos da planilha já estão abaixo</small>
+  </section>
+{% elif r and r.falha %}
+  <div class="alerta erro"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>Não consegui buscar as justificativas; abaixo, só os agrupamentos da planilha. {{ r.falha }}</span></div>
+{% elif r and r.erro %}
+  <div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL ou local da OLPN). {{ r.erro }}</span></div>
+{% endif %}
+
+{% if r %}
+  <nav class="pilulas">
+    {% for a, n in contagens.items() %}
+      <a href="{{ url_for('resumo', pagina=pagina, aba=a, medida=medida) }}" class="{{ 'ativa' if a == aba else '' }}">{{ a }} <span>{{ num(n) }}</span></a>
+    {% endfor %}
+  </nav>
+
+  {% if not pedidos %}
+    <div class="cartao vazio">A planilha não tem nenhuma linha {{ aba }}.</div>
+  {% else %}
+    <div class="indicadores">
+      <div class="indicador"><span>Pedidos</span><strong>{{ num(pedidos) }}</strong><small>{{ num(pecas) ~ ' peças' if tem_pecas else 'linhas da planilha' }}</small></div>
+      {% for s, n in cartoes %}
+        <div class="indicador {{ 'alerta-num' if s == 'Sem justificativa' else '' }}"><span>{{ s }}</span><strong>{{ num(n) }}</strong><small>{{ (100 * n / pedidos)|round|int }}% dos pedidos</small></div>
+      {% endfor %}
+    </div>
+
+    <nav class="pilulas">
+      {% for m, rotulo in medidas.items() if m == 'pedidos' or tem_pecas %}
+        <a href="{{ url_for('resumo', pagina=pagina, aba=aba, medida=m) }}" class="{{ 'ativa' if m == medida else '' }}">{{ rotulo }}</a>
+      {% endfor %}
+    </nav>
+
+    <div class="grade">
+      {% for t, html in grupos %}
+        <section class="cartao largo">
+          <div class="cartao-topo"><div class="cartao-titulo"><h3>{{ t }}</h3><span class="contador">{{ medidas[medida]|lower }}</span></div></div>
+          <div class="rolagem calor">{{ html|safe }}</div>
+        </section>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

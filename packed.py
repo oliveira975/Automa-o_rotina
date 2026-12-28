@@ -10,14 +10,23 @@ from sqlalchemy import bindparam, text
 ORG = 'BR_5078'
 
 # ---------------------------------------------------------------- tarefas abertas e cliente (regras do Allocated e coluna Cliente)
-# tarefas PICK/PACK e PACK em aberto (1000) das ordens, pela ORDER_ID ou ORIGINAL_ORDER_ID
+# tarefas PICK/PACK e PACK em aberto (1000) das ordens, pela ORDER_ID ou ORIGINAL_ORDER_ID. Em duas partes com UNION ALL
+# (um OR entre as colunas pode fazer o MySQL ler a tabela inteira); a segunda pula as que a primeira já trouxe.
 SQL_TAREFAS = text("""
         SELECT ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, CREATED_TIMESTAMP
         FROM default_pickpack.tsk_task_detail
-        WHERE (ORDER_ID IN :orders OR ORIGINAL_ORDER_ID IN :orders)
+        WHERE ORDER_ID IN :orders
+          AND TYPE_ID IN ('PICK/PACK', 'PACK')
+          AND STATUS = '1000'
+        UNION ALL
+        SELECT ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, CREATED_TIMESTAMP
+        FROM default_pickpack.tsk_task_detail
+        WHERE ORIGINAL_ORDER_ID IN :orders
+          AND (ORDER_ID IS NULL OR ORDER_ID NOT IN :orders)
           AND TYPE_ID IN ('PICK/PACK', 'PACK')
           AND STATUS = '1000'
     """).bindparams(bindparam('orders', expanding=True))
+LOTE_TAREFAS = 500
 
 # cliente da ordem (mesma regra do CASE `Cliente` da query de deliveries, só a parte de Ecom)
 SQL_CLIENTE = text("""
@@ -41,9 +50,29 @@ SQL_CLIENTE = text("""
 
 
 def tarefas_abertas(conn, orders):
-    if not orders:
-        return pd.DataFrame(columns=['ORDER_ID', 'ORIGINAL_ORDER_ID', 'TYPE_ID', 'CREATED_TIMESTAMP'])
-    return pd.read_sql(SQL_TAREFAS, conn, params={'orders': list(orders)})
+    """As tarefas abertas das orders, em lotes, com a coluna Order (a ORDER_ID, se estiver na lista; senão a
+    ORIGINAL_ORDER_ID)."""
+    orders = list(dict.fromkeys(str(o) for o in orders))
+    todas, partes = set(orders), []
+    for i in range(0, len(orders), LOTE_TAREFAS):
+        lote = orders[i:i + LOTE_TAREFAS]
+        t = pd.read_sql(SQL_TAREFAS, conn, params={'orders': lote})
+        # achada aqui pela ORIGINAL_ORDER_ID, mas a ORDER_ID é de outro lote: vem no outro, não repete
+        t = t[~t['ORDER_ID'].isin(todas - set(lote))]
+        if not t.empty:
+            partes.append(t)
+    if not partes:
+        return pd.DataFrame(columns=['ORDER_ID', 'ORIGINAL_ORDER_ID', 'TYPE_ID', 'CREATED_TIMESTAMP', 'Order'])
+    t = pd.concat(partes, ignore_index=True)
+    order = t['ORDER_ID'].astype(str)
+    return t.assign(Order=order.where(order.isin(todas), t['ORIGINAL_ORDER_ID'].astype(str)))
+
+
+def tarefa_mais_recente(t):
+    """Uma linha por Order: a tarefa criada por último. No mesmo horário, PICK/PACK ganha de PACK."""
+    return (t.assign(_pick=t['TYPE_ID'] == 'PICK/PACK')
+            .sort_values(['Order', 'CREATED_TIMESTAMP', '_pick'], ascending=[True, False, False])
+            .drop_duplicates('Order').drop(columns='_pick'))
 
 
 def clientes(conn, orders):
@@ -277,96 +306,7 @@ def analise_por_order(d, formula=formula):
     return d.groupby('Order')['Analise'].apply(lambda s: ' / '.join(dict.fromkeys(s))).to_dict()
 
 
-# ---------------------------------------------------------------- 6. shortage no carton (Shortage e Released)
-# Em duas consultas leves, em lotes, para não varrer a ppk_olpn_detail (tabela grande):
-#   1. os cartons da order com shortage: linha do carton com SHORTED_QUANTITY > 0, ou o SHORTED_OLPN_ID da linha da
-#      order. Só pela ORDER_ID e com UNION (um OR entre colunas faria o MySQL ler a tabela inteira).
-#   2. os totais de cada um desses cartons, somados no banco: uma linha por carton, não uma por item.
-# Limite de 1 min por consulta.
-SQL_SHORTAGE_CARTONS = text("""
-    SELECT /*+ MAX_EXECUTION_TIME(60000) */ d.ORDER_ID, d.OLPN_ID
-    FROM default_pickpack.ppk_olpn_detail d
-    WHERE d.ORG_ID = :org AND d.ORDER_ID IN :orders AND d.SHORTED_QUANTITY > 0
-    UNION
-    SELECT l.ORDER_ID, l.SHORTED_OLPN_ID
-    FROM default_dcorder.dco_order_line l
-    WHERE l.ORG_ID = :org AND l.ORDER_ID IN :orders AND l.SHORTED_OLPN_ID IS NOT NULL
-""").bindparams(bindparam('orders', expanding=True))
-
-# status da linha do carton que contam como "teve picking": Picking (6800) e Picked (7000)
-SQL_SHORTAGE_TOTAIS = text("""
-    SELECT /*+ MAX_EXECUTION_TIME(60000) */ d.OLPN_ID,
-           SUM(COALESCE(d.INITIAL_QUANTITY, 0)) AS inicial,
-           SUM(COALESCE(d.PICKED_QUANTITY, 0))  AS separado,
-           SUM(COALESCE(d.SHORTED_QUANTITY, 0)) AS cortado,
-           SUM(d.STATUS IN ('6800', '7000'))    AS itens_picking
-    FROM default_pickpack.ppk_olpn_detail d
-    WHERE d.ORG_ID = :org AND d.OLPN_ID IN :olpns
-    GROUP BY d.OLPN_ID
-""").bindparams(bindparam('olpns', expanding=True))
-
-SHORTAGE_TOTAL = 'Shortage total (a gente roda)'
-SHORTAGE_INVENTARIO = 'Inventário (item picked/picking)'
-SHORTAGE_PARCIAL = 'Shortage parcial (sem picking)'
-LOTE_SHORTAGE = 500
-
-
-def classifica_cartons(t):
-    """Por carton (totais): algum item separado ou em Picking/Picked -> Inventário; nada separado e tudo cortado
-    -> total; senão parcial."""
-    num = lambda c: pd.to_numeric(t[c], errors='coerce').fillna(0)  # noqa: E731
-    inventario = (num('separado') > 0) | (num('itens_picking') > 0)
-    total = (num('inicial') > 0) & (num('cortado') >= num('inicial'))
-    r = pd.Series(SHORTAGE_PARCIAL, index=t.index, dtype=object)
-    r[total] = SHORTAGE_TOTAL
-    r[inventario] = SHORTAGE_INVENTARIO
-    return r
-
-
-def shortage_cartons(conn, orders):
-    """Os cartons com shortage das orders, com os totais (inicial, separado, cortado, itens em picking) e o
-    resultado de cada carton (coluna Resultado). Vazio se nenhuma order tem carton com shortage."""
-    cols = ['Order', 'Carton', 'inicial', 'separado', 'cortado', 'itens_picking', 'Resultado']
-    orders = sorted({str(o) for o in orders if o})
-    if not orders:
-        return pd.DataFrame(columns=cols)
-    partes = [pd.read_sql(SQL_SHORTAGE_CARTONS, conn, params={'org': ORG, 'orders': orders[i:i + LOTE_SHORTAGE]})
-              for i in range(0, len(orders), LOTE_SHORTAGE)]
-    cartons = pd.concat(partes, ignore_index=True).dropna(subset=['OLPN_ID'])
-    if cartons.empty:
-        return pd.DataFrame(columns=cols)
-    cartons = cartons.assign(ORDER_ID=cartons['ORDER_ID'].astype(str), OLPN_ID=cartons['OLPN_ID'].astype(str))
-    olpns = sorted(cartons['OLPN_ID'].unique())
-    totais = pd.concat([pd.read_sql(SQL_SHORTAGE_TOTAIS, conn, params={'org': ORG, 'olpns': olpns[i:i + 900]})
-                        for i in range(0, len(olpns), 900)], ignore_index=True)
-    if totais.empty:
-        return pd.DataFrame(columns=cols)
-    totais = totais.assign(OLPN_ID=totais['OLPN_ID'].astype(str))
-    totais['Resultado'] = classifica_cartons(totais)
-    m = cartons.drop_duplicates().merge(totais, on='OLPN_ID', how='inner')
-    return m.rename(columns={'ORDER_ID': 'Order', 'OLPN_ID': 'Carton'})[cols]
-
-
-def shortage_por_order(m):
-    """{Order: resultado} a partir de shortage_cartons. Com vários cartons: Inventário se algum for Inventário;
-    total se todos forem total; senão parcial."""
-    if m.empty:
-        return {}
-    g = m.groupby('Order')['Resultado']
-    tem_inv = g.apply(lambda s: (s == SHORTAGE_INVENTARIO).any())
-    so_total = g.apply(lambda s: (s == SHORTAGE_TOTAL).all())
-    res = pd.Series(SHORTAGE_PARCIAL, index=tem_inv.index, dtype=object)
-    res[so_total] = SHORTAGE_TOTAL
-    res[tem_inv] = SHORTAGE_INVENTARIO
-    return res.to_dict()
-
-
-def shortage_olpn(conn, orders):
-    """{Order: resultado do shortage no carton}. Order sem carton com shortage fica de fora."""
-    return shortage_por_order(shortage_cartons(conn, orders))
-
-
-# ---------------------------------------------------------------- 7. activity tracking da order (só para consulta)
+# ---------------------------------------------------------------- 6. activity tracking da order (só para consulta)
 # Cada leitura, movimento e mudança de status das orders nos últimos dias, em horário de Brasília. Limite de 1 min.
 SQL_ATIVIDADES = text("""
     SELECT /*+ MAX_EXECUTION_TIME(60000) */ a.ORDER_ID AS `Order`,
@@ -390,7 +330,7 @@ def atividades(conn, orders, dias=7):
     return a.assign(Order=a['Order'].astype(str))
 
 
-# ---------------------------------------------------------------- 8. local atual da OLPN (Packing do B2B)
+# ---------------------------------------------------------------- 7. local atual da OLPN (Packing do B2B)
 # Os cartons (OLPN) da order, pela ORDER_ID, sem os cancelados, com o local onde estão agora (CURRENT_LOCATION_ID e
 # CURRENT_LOCATION_TYPE da ppk_olpn). No B2B o local vai para a coluna Análise das linhas Packing.
 SQL_LOCAL_OLPN = text("""

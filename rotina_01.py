@@ -90,8 +90,8 @@ def tabela(chave):
     if not TEM_DATA_NF:
         st.warning('A planilha não tem a coluna "Data NF": a regra do Packed sem nota não foi aplicada.')
     if ERRO_CRITERIA:
-        st.warning(f'Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL, '
-                   f'shortage no carton ou local da OLPN). {ERRO_CRITERIA}')
+        st.warning(f'Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL '
+                   f'ou local da OLPN). {ERRO_CRITERIA}')
     with st.sidebar:
         st.header("Filtros")
         candidatas = regras.colunas_para_filtro(dados)

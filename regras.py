@@ -6,6 +6,8 @@
   processar        tudo junto: {aba: tabela}, se a planilha tem Data NF e o erro de alguma consulta
   agrupamentos     Justificativa x SLA e Cliente x Tipo (ordens e peças) de uma aba
   excel_abas       o Excel com as três abas
+  ler_resumo       a planilha do dia para o Resumo do dia: os agrupamentos dela e, depois de
+                   tratar_resumo (as regras, com o banco), os de justificativa (resumo, excel_resumo)
 Tudo só leitura no banco.
 """
 import io
@@ -73,14 +75,6 @@ def _deliveries(engine, orders):
             return d, {}, str(e)   # segue sem a regra B2C_LABEL e sem a Criteria da order
 
 
-def _shortage_olpn(engine, orders):
-    try:
-        with engine.connect() as conn:
-            return packed.shortage_olpn(conn, orders), None
-    except Exception as e:  # noqa: BLE001
-        return {}, f"Shortage no carton: {e}"
-
-
 def _local_olpn(engine, orders):
     try:
         with engine.connect() as conn:
@@ -94,15 +88,13 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
     just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula).
     com_local_packing (B2B) põe na Análise das linhas Packing o local atual dos cartons (OLPN).
-    Devolve (tabela, erro do activity tracking, do shortage ou do local da OLPN, ou None)."""
+    Devolve (tabela, erro do activity tracking ou do local da OLPN, ou None)."""
     df = df.copy()
     tem_data_nf = 'Data NF' in df.columns
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
 
     allocated = df.loc[df['Status'] == 'Allocated', 'Order'].unique().tolist()
-    tasks = _pick_pack(engine, allocated)
-    tasks['Order'] = tasks['ORDER_ID'].astype(str).where(tasks['ORDER_ID'].astype(str).isin(allocated), tasks['ORIGINAL_ORDER_ID'].astype(str))
-    tasks = tasks.sort_values('CREATED_TIMESTAMP', ascending=False).drop_duplicates('Order')  # task mais recente da ordem
+    tasks = packed.tarefa_mais_recente(_pick_pack(engine, allocated))
     df = df.merge(tasks[['Order', 'TYPE_ID']].rename(columns={'TYPE_ID': 'Type'}), on='Order', how='left')
     df['Type'] = df['Type'].astype(object)
     df.loc[df['Status'] != 'Allocated', 'Type'] = None
@@ -177,13 +169,6 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
     # Criteria da última atividade da order no activity tracking (últimos 7 dias); vazia se não tem
     nova_coluna(df, 'Criteria Order', resto, df.loc[resto, 'Order'].map(criteria_order))
 
-    # Shortage e Released: o que aconteceu no carton (OLPN) que teve shortage. Coluna só informativa:
-    #   todas as peças cortadas = Shortage total (a gente roda); algum item picked/picking = Inventário
-    eh_short = df['Status'].isin(['Shortage', 'Released'])
-    short, erro_short = _shortage_olpn(engine, tuple(sorted(df.loc[eh_short, 'Order'].unique())))
-    nova_coluna(df, 'Shortage OLPN', eh_short, df.loc[eh_short, 'Order'].map(short).fillna('Sem shortage no carton'))
-    erro_criteria = erro_criteria or erro_short
-
     # (B2B) Packing: o local atual dos cartons (CURRENT_LOCATION da OLPN, pela order) vai para a Análise
     if com_local_packing:
         eh_packing = df['Status'] == 'Packing'
@@ -204,6 +189,11 @@ def processar(conteudo, engine, ao_terminar=None):
     faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in export.columns]
     if faltando:
         raise ValueError(f"a aba Export não tem as colunas: {', '.join(faltando)}")
+    return processar_tabela(export, engine, ao_terminar)
+
+
+def processar_tabela(export, engine, ao_terminar=None):
+    """O mesmo que processar, com a planilha já lida e com as colunas obrigatórias."""
     partes = dict(zip(ABAS, separa_por_sla(export)))
     opcoes = {"B2C": {}, "ECOM PERSONA": {},
               "B2B": dict(just_pack=PACK_AUDITORIA, formula=packed.formula_b2b, com_local_packing=True)}
@@ -230,6 +220,126 @@ def agrupamentos(dados):
         "Cliente x Tipo: peças": pd.pivot_table(tipo, index='Cliente', columns='Tipo', values='Peças', aggfunc='sum',
                                                 fill_value=0, margins=True, margins_name='Total').round(0).astype(int),
     }
+
+
+# ---------------------------------------------------------------- Resumo do dia
+ORDEM_STATUS = ['Released', 'Allocated', 'Shortage', 'Packing', 'Packed', 'Loaded', 'Shipped', 'Cancelled']
+MEDIDAS = {"pedidos": "Pedidos", "pecas": "Peças"}
+# título: (coluna das linhas, coluna das colunas)
+GRUPOS_JUSTIFICATIVA = {   # só depois das regras (tratar_resumo)
+    "Justificativa por SLA": ("Justificativa", "SLA"),
+    "Justificativa por Status": ("Justificativa", "Status"),
+    "Responsável por SLA": ("Responsavel", "SLA"),
+    "Análise (Packed e Packing sem justificativa) por SLA": ("Análise", "SLA"),
+    "Cliente por Status": ("Cliente", "Status"),
+}
+GRUPOS_RESUMO = {
+    "Status por SLA": ("Status", "SLA"),
+    "Canal por Status": ("canal", "Status"),
+    "Data base por Status": ("Data base", "Status"),
+    "Detalhe da análise por Status": ("Detalhe_Analise", "Status"),
+    "Mono / Multi por Status": ("Tipo", "Status"),
+}
+
+
+def ler_resumo(conteudo):
+    """A planilha do dia (bytes) em {"Geral", "B2C", "ECOM PERSONA", "B2B"}. Usa a aba Export; sem ela, junta as
+    abas B2C, ECOM PERSONA e B2B (o Excel baixado do app); sem elas, a primeira com Order, SLA e Status. As outras colunas são opcionais. As linhas sem SLA e sem Status (o rodapé
+    da exportação) ficam de fora. ValueError se nenhuma aba serve."""
+    precisa = ['Order', 'SLA', 'Status']
+    with pd.ExcelFile(io.BytesIO(conteudo), engine='openpyxl') as x:
+        servem = [n for n in x.sheet_names if set(precisa) <= set(x.parse(n, nrows=0).columns)]
+        if not servem:
+            raise ValueError(f"nenhuma aba tem as colunas {', '.join(precisa)}")
+        usar = ['Export'] if 'Export' in servem else [n for n in servem if n in ABAS] or servem[:1]
+        lidas = [x.parse(n) for n in usar]
+    d = pd.concat([t for t in lidas if not t.empty] or lidas[:1], ignore_index=True)
+    d = d[d['SLA'].notna() | d['Status'].notna()].copy()
+    if 'Peças' in d.columns:
+        d['Peças'] = pd.to_numeric(d['Peças'], errors='coerce')
+        nova_coluna(d, 'Tipo')
+        d.loc[d['Peças'] == 1, 'Tipo'] = 'Mono'
+        d.loc[d['Peças'] > 1, 'Tipo'] = 'Multi'
+    for c in {'Justificativa', 'Responsavel', 'Análise'} & set(d.columns):   # digitadas à mão: só espaços = vazio
+        t = d[c].astype(object).where(d[c].notna(), '').astype(str).str.strip()
+        d[c] = t.where(t != '', None)
+    if 'Data base' in d.columns:   # ano primeiro: a ordem do texto é a ordem das datas
+        d['Data base'] = pd.to_datetime(d['Data base'], errors='coerce', format='mixed').dt.strftime('%Y-%m-%d')
+    for c in {c for par in GRUPOS_RESUMO.values() for c in par} & set(d.columns):
+        t = d[c].astype(object).where(d[c].notna(), '').astype(str).str.strip()
+        d[c] = t.where(t != '', 'Vazio')
+    return {"Geral": d, **dict(zip(ABAS, separa_por_sla(d)))}
+
+
+def ja_tratada(geral):
+    """A planilha já passou pelas regras (o Excel baixado do app, com ou sem ajustes à mão)? A coluna Cliente só existe
+    depois delas. Nesse caso é só agrupar: o que foi deixado vazio continua vazio."""
+    return {'Justificativa', 'Responsavel', 'Cliente'} <= set(geral.columns)
+
+
+def confere_tratada(geral):
+    """ValueError se a planilha não tem justificativa nenhuma (é a do dia, que ainda não foi tratada)."""
+    if not {'Justificativa', 'Responsavel'} <= set(geral.columns):
+        raise ValueError("ela não tem as colunas Justificativa e Responsavel")
+    if geral[['Justificativa', 'Responsavel']].isna().all(axis=None):
+        raise ValueError("ela está sem nenhuma justificativa. Trate antes em Planilha tratada e envie o Excel baixado")
+
+
+def tratar_resumo(geral, engine, ao_terminar=None):
+    """As regras de justificativa (com o banco) na planilha do ler_resumo. A planilha do dia pode vir sem as colunas
+    Justificativa, Responsavel, Detalhe_Analise e Peças: entram vazias. Devolve ({parte: tabela}, erro ou None)."""
+    geral = geral.copy()
+    for c in COLUNAS_OBRIGATORIAS:
+        if c not in geral.columns:
+            nova_coluna(geral, c)
+    abas, _, erro = processar_tabela(geral, engine, ao_terminar)
+    cheias = [d for d in abas.values() if not d.empty]
+    return {"Geral": pd.concat(cheias, ignore_index=True) if cheias else geral, **abas}, erro
+
+
+def resumo(dados, medida="pedidos", tratada=False):
+    """{título: tabela} dos agrupamentos, em pedidos (linhas) ou em peças; só os que a planilha tem as colunas. Com
+    tratada (depois das regras), os de justificativa vêm primeiro."""
+    if dados.empty or (medida == "pecas" and 'Peças' not in dados.columns):
+        return {}
+    valor = dados['Peças'].fillna(0) if medida == "pecas" else pd.Series(1, index=dados.index)
+    vazios = {'Justificativa': 'Sem justificativa', 'Responsavel': 'Sem responsável'}
+    dados, tabelas = dados.assign(_valor=valor), {}
+    for titulo, (linha, coluna) in {**(GRUPOS_JUSTIFICATIVA if tratada else {}), **GRUPOS_RESUMO}.items():
+        if linha not in dados.columns or dados[linha].isna().all() and linha not in vazios:
+            continue
+        if linha != 'Análise':   # a Análise só existe nas linhas Packed/Packing: as outras ficam de fora
+            dados[linha] = dados[linha].astype(object).where(dados[linha].notna(), vazios.get(linha, 'Vazio'))
+        t = dados.pivot_table(index=linha, columns=coluna, values='_valor', aggfunc='sum', fill_value=0)
+        t = t.round(0).astype(int)
+        fluxo = lambda nomes: sorted(nomes, key=lambda s: (ORDEM_STATUS.index(s) if s in ORDEM_STATUS else 99, s))  # noqa: E731
+        if coluna == 'Status':
+            t = t[fluxo(t.columns)]
+        t['Total'] = t.sum(axis=1)
+        if linha == 'Status':
+            t = t.loc[fluxo(t.index)]
+        elif linha != 'Data base':   # as datas ficam da mais antiga para a mais nova
+            t = t.sort_values('Total', ascending=False, kind='stable')
+        t.loc['Total'] = t.sum()
+        tabelas[titulo] = t
+    return tabelas
+
+
+def excel_resumo(partes, tratada=False):
+    """Uma aba do Excel por parte e medida (B2C - Pedidos, B2C - Peças...), com as tabelas uma embaixo da outra."""
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, dados in partes.items():
+            for medida, rotulo in MEDIDAS.items():
+                lin = 0
+                for titulo, t in resumo(dados, medida, tratada).items():
+                    aba = f"{nome} - {rotulo}"
+                    pd.DataFrame([titulo]).to_excel(w, sheet_name=aba, startrow=lin, index=False, header=False)
+                    t.rename_axis(columns=None).to_excel(w, sheet_name=aba, startrow=lin + 1)
+                    lin += len(t) + 4
+        if not w.sheets:
+            pd.DataFrame().to_excel(w, sheet_name="Vazio")
+    return buf.getvalue()
 
 
 def excel_abas(abas):

@@ -45,7 +45,7 @@
 
 {% elif p %}
   {% if not p.tem_nf %}<div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>A planilha não tem a coluna <strong>Data NF</strong>: a regra do Packed sem nota não foi aplicada.</span></div>{% endif %}
-  {% if p.erro %}<div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL, shortage no carton ou local da OLPN). {{ p.erro }}</span></div>{% endif %}
+  {% if p.erro %}<div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL ou local da OLPN). {{ p.erro }}</span></div>{% endif %}
 
   <nav class="pilulas">
     {% for a in abas_nomes %}

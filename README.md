@@ -28,6 +28,9 @@ copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
 .venv\Scripts\python.exe -m streamlit run rotina_01.py
 ```
 
+**Atalho:** com o `.venv` e o `.env` prontos, dois cliques no `iniciar.bat` abrem os dois apps (Flask em
+http://localhost:5000 e Streamlit em http://localhost:8501), cada um na sua janela. Para parar, feche a janela.
+
 A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
 
 **App em Flask (ao lado do Streamlit).** As mesmas telas, com as mesmas regras (`regras.py`), consultas, conexão e
@@ -48,6 +51,15 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
   acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
   justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
   novo em até 10 min não consulta o banco outra vez.
+- **Resumo do dia** (só no Flask): envie a planilha do dia, mesmo sem as colunas de justificativa. Os agrupamentos da
+  planilha aparecem na hora; as mesmas regras da Planilha tratada rodam em segundo plano (com o banco) e entram os de
+  Justificativa × SLA e × Status, Responsável × SLA, Análise × SLA e Cliente × Status. Se o banco não responder, ficam os
+  da planilha. Abas Geral, B2C, ECOM PERSONA e B2B, em pedidos ou em peças: Status × SLA, Canal × Status, Data base × Status,
+  Detalhe da análise × Status e Mono/Multi × Status. Usa a aba Export ou, se não houver, a primeira com `Order`, `SLA` e
+  `Status`; as outras colunas são opcionais. O **Baixar Excel** traz todas as tabelas.
+- **Agregação** (só no Flask): os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
+  Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
+  o banco nem preenche o que ficou vazio.
 - **Consultar orders:** uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
   de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
   lembra a última consulta feita nela.
@@ -128,21 +140,6 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Shortage | | Shortage | DHL |
 | Released | | (regra pendente) | |
 
-**Shortage no carton (coluna Shortage OLPN, só informativa, nas três abas).** Nas linhas Shortage e Released, o app
-olha os cartons (OLPN) da order que tiveram shortage (`ppk_olpn_detail` com `SHORTED_QUANTITY` > 0, ou o
-`SHORTED_OLPN_ID` da linha da order) e as linhas (itens) deles. São duas consultas leves, em lotes de 500 orders:
-primeiro só os cartons com shortage (pela order, com UNION), depois os totais de cada carton já somados no banco
-(uma linha por carton, não uma por item), com limite de 1 min por consulta.
-
-| Resultado | Quando |
-|---|---|
-| Inventário (item picked/picking) | Algum item do carton foi separado (`PICKED_QUANTITY` > 0) ou está em Picking (6800) / Picked (7000) |
-| Shortage total (a gente roda) | Nenhum item separado e todas as peças do carton cortadas |
-| Shortage parcial (sem picking) | Cortou só parte das peças, sem nada separado |
-| Sem shortage no carton | O banco não tem carton com shortage para a order |
-
-Com mais de um carton: Inventário se algum for Inventário; total só se todos forem total.
-
 **3. Packed, nesta sequência**
 
 1. **Sem nota (Adidas):** a `Data NF` está vazia.
@@ -160,7 +157,8 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
 - **Tipo:** Mono (1 peça) ou Multi (mais de 1).
 - **Cliente:** Meli, Magalu, Netshoes, Centauro e Dafiti pela referência do pedido; senão Ecom Regular, Ecom Persona,
   SAC ou SAC Persona pelo tipo da order.
-- **Type:** a tarefa aberta mais recente dos pedidos Allocated (PICK/PACK ou PACK).
+- **Type:** a tarefa aberta mais recente dos pedidos Allocated (PICK/PACK ou PACK). Se duas foram criadas no mesmo
+  horário, fica PICK/PACK.
 - **Criteria Order:** nos Packed que vão para a Análise, a Criteria da última atividade da order no activity tracking
   (últimos 7 dias, pelo `ORDER_ID`). Fica vazia se a order não tem atividade.
 
@@ -186,7 +184,6 @@ Com mais de um carton: Inventário se algum for Inventário; total só se todos 
   | Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
   | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated |
   | Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
-  | Shortage OLPN | os cartons com shortage (totais por carton) e o resultado por order |
   | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
 
   Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
@@ -205,6 +202,7 @@ banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaix
 consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
 sql/cliente_order.sql  Cliente, SLA e Canal de cada order (aba Cliente)
 exemplos/planilha_teste.xlsx  planilha de teste com dados INVENTADOS (428 linhas, todas as regras); planilha_teste.py gera de novo
+iniciar.bat       inicia os dois apps e abre no navegador
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```
