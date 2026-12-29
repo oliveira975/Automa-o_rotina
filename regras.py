@@ -285,6 +285,14 @@ def partes_do_resumo(tabelas):
     return {"Geral": d, **dict(zip(ABAS, separa_por_sla(d)))}
 
 
+def encurta_atraso(partes):
+    """Na Agregação, "Atraso Operacional - Picking" vira só "Picking" (com ou sem espaços em volta do -). As outras
+    justificativas ficam como estão."""
+    return {nome: d.assign(Justificativa=d['Justificativa'].astype(object).replace(
+                r'(?i)^\s*atraso\s+operacional\s*[-–]\s*(?=\S)', '', regex=True))
+            if 'Justificativa' in d.columns else d for nome, d in partes.items()}
+
+
 def ja_tratada(geral):
     """A planilha já passou pelas regras (o Excel baixado do app, com ou sem ajustes à mão)? A coluna Cliente só existe
     depois delas. Nesse caso é só agrupar: o que foi deixado vazio continua vazio."""

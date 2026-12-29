@@ -28,8 +28,10 @@ copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
 .venv\Scripts\python.exe -m streamlit run rotina_01.py
 ```
 
-**Atalho:** com o `.venv` e o `.env` prontos, dois cliques no `iniciar.bat` abrem os dois apps (Flask em
+**Atalho:** com o `.env` pronto, dois cliques no `iniciar.bat` abrem os dois apps (Flask em
 http://localhost:5000 e Streamlit em http://localhost:8501), cada um na sua janela. Para parar, feche a janela.
+O `.venv` é opcional: se não existir, o atalho usa o Python do Windows e instala nele os pacotes que faltarem (só na
+primeira vez).
 
 A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
 
@@ -59,7 +61,8 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
   `Status`; as outras colunas são opcionais. O **Baixar Excel** traz todas as tabelas.
 - **Agregação** (só no Flask): os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
   Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
-  o banco nem preenche o que ficou vazio.
+  o banco nem preenche o que ficou vazio. Nela os atrasos operacionais aparecem só com o que vem depois do `-`
+  (*Atraso Operacional - Picking* vira *Picking*), na tela e no Excel.
 - **Editar no navegador** (na Planilha tratada, só no Flask): `Justificativa` e `Responsavel` são editáveis como no Excel
   (digitar, Enter/Tab, seleção com Shift ou arrastando, Ctrl+C/V, Ctrl+D, Delete, Ctrl+Z). As caixas marcam linhas para
   aplicar a mesma justificativa em todas; o botão **Copiar orders** copia as orders separadas por vírgula (das linhas marcadas

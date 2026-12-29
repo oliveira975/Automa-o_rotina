@@ -486,7 +486,7 @@ def agregar_planilha():
     if not p or not p["fim"] or p["falha"]:
         return redirect(url_for("planilha"))
     with _trava_edicao:
-        partes = regras.partes_do_resumo(list(p["abas"].values()))
+        partes = regras.encurta_atraso(regras.partes_do_resumo(list(p["abas"].values())))
     agora = time.time()
     r = {"id": uuid.uuid4().hex, "pagina": "agregacao", "origem": p["origem"], "marca": None, "criado": agora,
          "partes": partes, "feitos": 3, "fim": agora, "tratada": True, "pronta": True, "erro": None, "falha": None,
@@ -544,6 +544,7 @@ def enviar_resumo(pagina):
         partes = regras.ler_resumo(conteudo)
         if pagina == "agregacao":
             regras.confere_tratada(partes["Geral"])
+            partes = regras.encurta_atraso(partes)
     except Exception as e:  # noqa: BLE001
         return redirect(url_for("resumo", pagina=pagina, msg=f"Não consegui usar {origem}: {e}"))
     r = {"id": uuid.uuid4().hex, "pagina": pagina, "origem": origem, "marca": marca, "criado": time.time(), "partes": partes,

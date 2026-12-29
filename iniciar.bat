@@ -1,16 +1,31 @@
 @echo off
 rem Inicia os dois apps (Flask e Streamlit), cada um na sua janela, e abre os dois no navegador.
 rem Para parar um app, feche a janela dele.
+rem Usa o .venv da pasta, se existir. Sem ele, usa o Python do Windows e instala nele os pacotes que faltarem.
 setlocal
 cd /d "%~dp0"
 set "PY=%~dp0.venv\Scripts\python.exe"
 
 if not exist "%PY%" (
-    echo Nao achei o .venv nesta pasta. Crie com:
-    echo   py -3.14 -m venv .venv
-    echo   .venv\Scripts\python.exe -m pip install -r requirements.txt
+    set "PY="
+    call :achar py -3.14
+    call :achar py -3
+    call :achar python
+)
+if not defined PY (
+    echo Nao achei o Python. Instale o Python 3.14 em https://www.python.org/downloads/ e abra este arquivo de novo.
     pause
     exit /b 1
+)
+"%PY%" -c "import pandas, sqlalchemy, openpyxl, mysql.connector, streamlit, dotenv, flask, waitress" >nul 2>nul
+if errorlevel 1 (
+    echo Instalando os pacotes que faltam. So na primeira vez; pode levar alguns minutos...
+    "%PY%" -m pip install -r requirements.txt
+    if errorlevel 1 (
+        echo Nao consegui instalar os pacotes. Veja o erro acima.
+        pause
+        exit /b 1
+    )
 )
 if not exist ".env" (
     echo Nao achei o .env. Copie o .env.example para .env e preencha o usuario e a senha do banco.
@@ -23,6 +38,12 @@ call :iniciar 5000 "Rotina V330 - Flask" "app_flask.py"
 call :iniciar 8501 "Rotina V330 - Streamlit" "-m streamlit run rotina_01.py --server.port 8501 --server.headless true"
 call :abrir 5000
 call :abrir 8501
+exit /b 0
+
+:achar
+rem o caminho do Python que o comando recebido abre; fica o primeiro que funcionar
+if defined PY exit /b 0
+for /f "delims=" %%P in ('%* -c "import sys; print(sys.executable)" 2^>nul') do set "PY=%%P"
 exit /b 0
 
 :iniciar
