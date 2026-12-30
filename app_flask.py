@@ -10,9 +10,9 @@
 Usa as mesmas regras e consultas do Streamlit (regras.py, consultas.py, packed.py, pasta sql/) e a mesma conexão
 (banco.py, com o mesmo .env). Tudo só leitura.
 
-Rodar:   .venv\\Scripts\\python.exe app_flask.py      ->  http://localhost:5000
+Rodar:   .venv\\Scripts\\python.exe app_flask.py      ->  http://localhost:5012
 Opções no .env (ou no ambiente): FLASK_HOST (padrão 127.0.0.1: só este computador; 0.0.0.0 abre para a rede) e
-FLASK_PORT (padrão 5000).
+FLASK_PORT (padrão 5012).
 
 A planilha e cada consulta rodam numa thread, em lotes de consultas.TAMANHO_LOTE orders; a página mostra a barra de andamento e
 recarrega quando termina. Cada lote fica em cache por 10 min (repetir a consulta não vai ao banco de novo).
@@ -605,7 +605,7 @@ def excel_resumo(pagina):
 
 if __name__ == "__main__":
     host = os.environ.get("FLASK_HOST", "127.0.0.1")
-    porta = int(os.environ.get("FLASK_PORT") or 5000)
+    porta = int(os.environ.get("FLASK_PORT") or 5012)
     print(f"Rotina V330 (Flask) em http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{porta}")
     try:
         from waitress import serve

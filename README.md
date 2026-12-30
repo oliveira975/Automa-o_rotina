@@ -29,7 +29,7 @@ copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
 ```
 
 **Atalho:** com o `.env` pronto, dois cliques no `iniciar.bat` abrem os dois apps (Flask em
-http://localhost:5000 e Streamlit em http://localhost:8501), cada um na sua janela. Para parar, feche a janela.
+http://localhost:5012 e Streamlit em http://localhost:8501), cada um na sua janela. Para parar, feche a janela.
 O `.venv` é opcional: se não existir, o atalho usa o Python do Windows e instala nele os pacotes que faltarem (só na
 primeira vez).
 
@@ -39,7 +39,7 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
 `.env` do Streamlit. Os dois podem ficar abertos ao mesmo tempo:
 
 ```bat
-.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5000
+.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5012
 ```
 
 - Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só

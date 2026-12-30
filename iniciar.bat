@@ -33,10 +33,10 @@ if not exist ".env" (
     exit /b 1
 )
 
-set "FLASK_PORT=5000"
-call :iniciar 5000 "Rotina V330 - Flask" "app_flask.py"
+set "FLASK_PORT=5012"
+call :iniciar 5012 "Rotina V330 - Flask" "app_flask.py"
 call :iniciar 8501 "Rotina V330 - Streamlit" "-m streamlit run rotina_01.py --server.port 8501 --server.headless true"
-call :abrir 5000
+call :abrir 5012
 call :abrir 8501
 exit /b 0
 
