@@ -1,5 +1,5 @@
 """Regras do Status Packed, na ordem:
-1. Data NF vazia                                                          -> Sem nota / Adidas        (no rotina_01.py)
+1. Data NF vazia                                                          -> Sem nota / Adidas        (no regras.py)
 2. carton com 2 etiquetas, Meli/Netshoes, NF e Danfe OK, parado há mais de 1 h -> Sem Marketplace / Adidas
 3. mais de 1 h Packed sem NF (Data NF - packed) e 1 peça                 -> Impacto de nota / Adidas
 4. o resto: consulta de deliveries + a fórmula SE da planilha -> coluna Análise (Justificativa e Responsável vazios por ora)

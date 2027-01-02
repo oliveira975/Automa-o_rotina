@@ -1,6 +1,6 @@
 @echo off
-rem Inicia os dois apps (Flask e Streamlit), cada um na sua janela, e abre os dois no navegador.
-rem Para parar um app, feche a janela dele.
+rem Inicia o app (Flask) na sua janela e abre no navegador.
+rem Para parar o app, feche a janela dele.
 rem Usa o .venv da pasta, se existir. Sem ele, usa o Python do Windows e instala nele os pacotes que faltarem.
 setlocal
 cd /d "%~dp0"
@@ -17,7 +17,7 @@ if not defined PY (
     pause
     exit /b 1
 )
-"%PY%" -c "import pandas, sqlalchemy, openpyxl, mysql.connector, streamlit, dotenv, flask, waitress" >nul 2>nul
+"%PY%" -c "import pandas, sqlalchemy, openpyxl, mysql.connector, dotenv, flask, waitress" >nul 2>nul
 if errorlevel 1 (
     echo Instalando os pacotes que faltam. So na primeira vez; pode levar alguns minutos...
     "%PY%" -m pip install -r requirements.txt
@@ -34,10 +34,8 @@ if not exist ".env" (
 )
 
 set "FLASK_PORT=5012"
-call :iniciar 5012 "Rotina V330 - Flask" "app_flask.py"
-call :iniciar 8501 "Rotina V330 - Streamlit" "-m streamlit run rotina_01.py --server.port 8501 --server.headless true"
+call :iniciar 5012 "Rotina V330" "app_flask.py"
 call :abrir 5012
-call :abrir 8501
 exit /b 0
 
 :achar

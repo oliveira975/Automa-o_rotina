@@ -259,7 +259,7 @@ def consulta_packing_b2b(conn, orders):
     return resultado({"Packing B2B por order": r, "Cartons (local atual)": d}, erros)
 
 
-# ---------------------------------------------------------------- catálogo: uma aba por consulta (Streamlit e Flask)
+# ---------------------------------------------------------------- catálogo: uma aba por consulta
 CATALOGO = {
     "packed": ("Packed", "Os cartons das deliveries com os dois IFs (B2C e B2B). Por order, a Análise é a do IF que "
                          "vale para ela: B2C para os clientes Ecom (Meli, Magalu, Netshoes, Ecom, SAC...), B2B para o "

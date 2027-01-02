@@ -1,4 +1,4 @@
-"""Conexão com o banco (só leitura), usada pelos dois apps: o Streamlit (rotina_01.py) e o Flask (app_flask.py).
+"""Conexão com o banco (só leitura), usada pelo app (app_flask.py).
 
 Lê DB_USER, DB_PASS, DB_HOST, DB_PORT e DB_SSL_CA do .env da pasta do projeto (variável já definida no ambiente
 vale mais que o .env).
@@ -16,7 +16,7 @@ load_dotenv(os.path.join(PASTA_PROJETO, ".env"))
 def caminho_ssl(valor):
     """O certificado SSL do DB_SSL_CA, do jeito que vier no .env: sem a variável, o azure-mysql-ca.pem da pasta do
     projeto; vazia, sem SSL (None). Tira aspas e espaços sobrando, aceita \\ ou /, %VARIAVEL% e ~, e caminho relativo
-    vale a partir da pasta do projeto (não da pasta de onde o Streamlit foi aberto)."""
+    vale a partir da pasta do projeto (não da pasta de onde o app foi aberto)."""
     if valor is None:
         valor = "azure-mysql-ca.pem"
     # entre aspas duplas o dotenv lê o \a, \n, \t... de "C:\AppData\novo\tmp" como caracteres de controle:

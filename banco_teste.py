@@ -1,4 +1,4 @@
-"""Popula um MySQL LOCAL de teste com as tabelas que os apps consultam, a partir das ordens da planilha real (se
+"""Popula um MySQL LOCAL de teste com as tabelas que o app consulta, a partir das ordens da planilha real (se
 estiver na pasta) e da planilha de teste (exemplos/planilha_teste.xlsx).
 
 Dados inventados (sorteio com semente fixa), só para exercitar a automação:

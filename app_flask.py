@@ -1,4 +1,4 @@
-"""Rotina V330 em Flask (o app Streamlit, rotina_01.py, continua ao lado), com quatro páginas:
+"""Rotina V330 em Flask, com quatro páginas:
 
   Planilha tratada   upload da planilha, as regras aplicadas (regras.py) e as tabelas B2C, ECOM PERSONA e B2B com
                      filtros, a edição de Justificativa e Responsavel na tela (edicao.py), os agrupamentos e o Excel
@@ -7,7 +7,7 @@
   Agregação          upload da planilha já tratada (o Excel baixado, com os ajustes) e só os agrupamentos, sem banco
   Consultar orders   uma aba por consulta (consultas.py), sem depender da planilha
 
-Usa as mesmas regras e consultas do Streamlit (regras.py, consultas.py, packed.py, pasta sql/) e a mesma conexão
+Usa as regras e consultas de regras.py, consultas.py, packed.py e da pasta sql/, e a conexão
 (banco.py, com o mesmo .env). Tudo só leitura.
 
 Rodar:   .venv\\Scripts\\python.exe app_flask.py      ->  http://localhost:5012

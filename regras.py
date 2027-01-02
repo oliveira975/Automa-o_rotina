@@ -1,4 +1,4 @@
-"""A planilha tratada, sem Streamlit nem Flask: os dois apps (rotina_01.py e app_flask.py) usam este módulo.
+"""A planilha tratada, sem nada de Flask: as telas (app_flask.py) usam este módulo.
 
   ler_planilha     a aba Export (bytes do .xlsx)
   separa_por_sla   B2C (ECOM PURE / ECOM PP / SAC), ECOM PERSONA e B2B (o resto)

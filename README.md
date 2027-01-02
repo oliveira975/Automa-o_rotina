@@ -1,6 +1,6 @@
 # Rotina V330 · justificativas do B2C
 
-App em [Streamlit](https://streamlit.io) que lê a planilha V330 (aba **Export**, pedidos do B2C) e preenche **Justificativa** e
+App em [Flask](https://flask.palletsprojects.com) que lê a planilha V330 (aba **Export**, pedidos do B2C) e preenche **Justificativa** e
 **Responsável** dos pedidos fora do prazo. Ele cruza a planilha com o banco do Manhattan (MySQL) e aplica as regras da
 rotina diária. Depois mostra a tabela com filtros e os agrupamentos por SLA, cliente e tipo.
 
@@ -25,22 +25,15 @@ Precisa de **Python 3.14** (ver `.python-version`).
 py -3.14 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
-.venv\Scripts\python.exe -m streamlit run rotina_01.py
+.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5012
 ```
 
-**Atalho:** com o `.env` pronto, dois cliques no `iniciar.bat` abrem os dois apps (Flask em
-http://localhost:5012 e Streamlit em http://localhost:8501), cada um na sua janela. Para parar, feche a janela.
+**Atalho:** com o `.env` pronto, dois cliques no `iniciar.bat` abrem o app em
+http://localhost:5012. Para parar, feche a janela dele.
 O `.venv` é opcional: se não existir, o atalho usa o Python do Windows e instala nele os pacotes que faltarem (só na
 primeira vez).
 
 A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
-
-**App em Flask (ao lado do Streamlit).** As mesmas telas, com as mesmas regras (`regras.py`), consultas, conexão e
-`.env` do Streamlit. Os dois podem ficar abertos ao mesmo tempo:
-
-```bat
-.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5012
-```
 
 - Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
   este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
@@ -53,17 +46,17 @@ A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto
   acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
   justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
   novo em até 10 min não consulta o banco outra vez.
-- **Resumo do dia** (só no Flask): envie a planilha do dia, mesmo sem as colunas de justificativa. Os agrupamentos da
+- **Resumo do dia:** envie a planilha do dia, mesmo sem as colunas de justificativa. Os agrupamentos da
   planilha aparecem na hora; as mesmas regras da Planilha tratada rodam em segundo plano (com o banco) e entram os de
   Justificativa × SLA e × Status, Responsável × SLA, Análise × SLA e Cliente × Status. Se o banco não responder, ficam os
   da planilha. Abas Geral, B2C, ECOM PERSONA e B2B, em pedidos ou em peças: Status × SLA, Canal × Status, Data base × Status,
   Detalhe da análise × Status e Mono/Multi × Status. Usa a aba Export ou, se não houver, a primeira com `Order`, `SLA` e
   `Status`; as outras colunas são opcionais. O **Baixar Excel** traz todas as tabelas.
-- **Agregação** (só no Flask): os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
+- **Agregação:** os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
   Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
   o banco nem preenche o que ficou vazio. Nela os atrasos operacionais aparecem só com o que vem depois do `-`
   (*Atraso Operacional - Picking* vira *Picking*), na tela e no Excel.
-- **Editar no navegador** (na Planilha tratada, só no Flask): `Justificativa` e `Responsavel` são editáveis como no Excel
+- **Editar no navegador** (na Planilha tratada): `Justificativa` e `Responsavel` são editáveis como no Excel
   (digitar, Enter/Tab, seleção com Shift ou arrastando, Ctrl+C/V, Ctrl+D, Delete, Ctrl+Z). As caixas marcam linhas para
   aplicar a mesma justificativa em todas; o botão **Copiar orders** copia as orders separadas por vírgula (das linhas marcadas
   ou, sem nenhuma marcada, de todo o filtro). Vale qualquer texto: as justificativas
@@ -181,9 +174,9 @@ essas duas regras não rodam.
 
 ## Telas
 
-- **Tabela Ecom:** os pedidos B2C com as colunas calculadas. Filtros na barra lateral, por qualquer coluna, e os
+- **Tabela B2C:** os pedidos B2C com as colunas calculadas. Filtros em cima da tabela, por qualquer coluna, e os
   números de linhas, pedidos sem justificativa e Packed.
-- **Tabela Persona** e **Tabela B2B:** o mesmo para os pedidos ECOM PERSONA e B2B (cada uma com filtros próprios).
+- **Tabela ECOM PERSONA** e **Tabela B2B:** o mesmo para os pedidos ECOM PERSONA e B2B (cada uma com filtros próprios).
 - O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
   **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
 - **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
@@ -204,23 +197,20 @@ essas duas regras não rodam.
   | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
 
   Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
-- A planilha (upload ou a da pasta) só é lida nas páginas de tabela e de agrupamentos, e as regras ficam em cache
-  por 10 min: trocar de página não refaz. A planilha enviada vale para todas as páginas até clicar **Usar a da pasta**.
 
 ## Estrutura do projeto
 
 ```
-rotina_01.py      o app Streamlit (as telas)
-app_flask.py      o app Flask (as telas); templates/ e static/ são o HTML, o CSS e o JavaScript dele
-regras.py         a planilha tratada: leitura, separação por SLA, regras, agrupamentos e Excel (usado pelos dois apps)
-edicao.py         a edição da planilha tratada no navegador e a gravação em salvas/ (Flask)
-banco.py          a conexão com o banco e o certificado SSL (usado pelos dois apps)
+app_flask.py      o app (as telas); templates/ e static/ são o HTML, o CSS e o JavaScript dele
+regras.py         a planilha tratada: leitura, separação por SLA, regras, agrupamentos e Excel
+edicao.py         a edição da planilha tratada no navegador e a gravação em salvas/
+banco.py          a conexão com o banco e o certificado SSL
 packed.py         as regras do Packed: consulta de cartons, consulta de deliveries e a fórmula SE
 banco_teste.py    popula um MySQL local de teste com dados inventados (ver abaixo)
 consultas.py      a página Consultar orders: uma função por consulta (arquivos da pasta sql/ e as do packed.py)
 sql/cliente_order.sql  Cliente, SLA e Canal de cada order (aba Cliente)
 exemplos/planilha_teste.xlsx  planilha de teste com dados INVENTADOS (428 linhas, todas as regras); planilha_teste.py gera de novo
-iniciar.bat       inicia os dois apps e abre no navegador
+iniciar.bat       inicia o app e abre no navegador
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```
@@ -238,7 +228,7 @@ docker run -d --name rotina-v330-mysql-teste -p 127.0.0.1:3307:3306 -e MYSQL_ROO
   -e MYSQL_USER=teste -e MYSQL_PASSWORD=teste mysql:8.0 --default-authentication-plugin=mysql_native_password
 .venv\Scripts\python.exe banco_teste.py
 $env:DB_USER='teste'; $env:DB_PASS='teste'; $env:DB_HOST='127.0.0.1'; $env:DB_PORT='3307'; $env:DB_SSL_CA=''
-.venv\Scripts\streamlit.exe run rotina_01.py
+.venv\Scripts\python.exe app_flask.py
 ```
 
 As variáveis do terminal têm prioridade sobre o `.env`, que fica intacto. Para remover: `docker rm -f rotina-v330-mysql-teste`.
