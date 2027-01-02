@@ -1,74 +1,211 @@
-# Rotina V330 · justificativas do B2C
+# Rotina V330 · justificativas dos pedidos
 
-App em [Flask](https://flask.palletsprojects.com) que lê a planilha V330 (aba **Export**, pedidos do B2C) e preenche **Justificativa** e
-**Responsável** dos pedidos fora do prazo. Ele cruza a planilha com o banco do Manhattan (MySQL) e aplica as regras da
-rotina diária. Depois mostra a tabela com filtros e os agrupamentos por SLA, cliente e tipo.
+App em [Flask](https://flask.palletsprojects.com) que lê a planilha V330 (aba **Export**), cruza com o banco do Manhattan
+(MySQL) e preenche **Justificativa** e **Responsável** dos pedidos fora do prazo, em B2C, ECOM PERSONA e B2B.
 
-- **Só leitura:** o app só faz `SELECT` no banco. A planilha também não é alterada; o resultado fica na tela.
-- **Não sobrescreve:** uma linha que já tem Justificativa ou Responsável na planilha fica como está.
+- **Só leitura no banco:** o app só faz `SELECT`. A planilha enviada também não é alterada.
+- **Não sobrescreve:** a linha que já tem Justificativa ou Responsável na planilha fica como está.
+
+**Deu erro?** Vá direto para [Erros e como consertar](#erros-e-como-consertar).
 
 ## Sumário
 
-- [Como rodar](#como-rodar)
+- [Como abrir o app](#como-abrir-o-app)
+- [Uso no dia a dia](#uso-no-dia-a-dia)
+- [Erros e como consertar](#erros-e-como-consertar)
+- [Destravar na emergência: qual linha comentar](#destravar-na-emergência-qual-linha-comentar)
 - [Configuração (.env)](#configuração-env)
 - [Planilha de entrada](#planilha-de-entrada)
 - [Regras](#regras)
 - [Telas](#telas)
 - [Estrutura do projeto](#estrutura-do-projeto)
+- [Banco de teste](#banco-de-teste)
 - [Segurança](#segurança)
 
-## Como rodar
+## Como abrir o app
 
-Precisa de **Python 3.14** (ver `.python-version`).
+**Na primeira vez, em cada computador:**
+
+1. Instale o **Python 3.14** ([python.org/downloads](https://www.python.org/downloads/)).
+2. Copie o `.env.example` para `.env` e preencha usuário, senha e servidor do banco.
+3. Ponha o certificado `azure-mysql-ca.pem` na pasta do projeto. Ele e o `.env` não vêm do GitHub.
+
+**Todo dia:** conecte na rede da empresa e dê dois cliques no `iniciar.bat`. Ele abre o app em http://localhost:5012. Na
+primeira vez, ele instala os pacotes que faltarem, o que leva alguns minutos. Para parar, feche a janela preta do app.
+
+**Para atualizar:** feche o app, rode `git pull` na pasta e abra de novo.
+
+O `.venv` é opcional: se a pasta existir, o atalho usa o Python dela. Para criar e abrir à mão:
 
 ```bat
 py -3.14 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env      &rem e preencha usuário, senha e servidor do banco
-.venv\Scripts\python.exe app_flask.py      &rem  http://localhost:5012
+.venv\Scripts\python.exe app_flask.py
 ```
 
-**Atalho:** com o `.env` pronto, dois cliques no `iniciar.bat` abrem o app em
-http://localhost:5012. Para parar, feche a janela dele.
-O `.venv` é opcional: se não existir, o atalho usa o Python do Windows e instala nele os pacotes que faltarem (só na
-primeira vez).
+## Uso no dia a dia
 
-A planilha e o certificado SSL (caminho relativo) são lidos da pasta do projeto.
+1. **Planilha tratada:** envie a planilha do dia e espere a barra terminar.
+2. Filtre por *(vazio)* em Justificativa para ver o que falta e preencha na própria tela.
+3. **Baixar Excel** ou **Ver na Agregação** para os totais.
+4. Dúvida numa order? **Consultar orders** mostra o que o banco tem dela.
 
-- Roda no **waitress** (servidor que funciona bem no Windows), com várias pessoas ao mesmo tempo. Por padrão só
-  este computador acessa; `FLASK_HOST=0.0.0.0` no `.env` abre para a rede (e `FLASK_PORT` troca a porta).
-- **Visual:** menu lateral, cartões, abas em pílula, área de arrastar arquivo e tema **claro ou escuro** (botão no
-  canto do menu; começa no tema do Windows). O menu lateral recolhe e expande (seta ao lado do nome). As tabelas
-  cabem na largura da tela, sem rolar para o lado; em tela estreita, cada linha vira um cartão. Não usa nada da internet: funciona na rede da empresa.
-- **Planilha tratada:** envie a planilha, use a da pasta do projeto ou a **planilha de teste**; as regras rodam em segundo plano, com
-  barra de andamento (uma etapa por aba). Depois, as abas **Tabela B2C**, **Tabela ECOM PERSONA**, **Tabela B2B** e
-  **Agrupamentos**. Nas tabelas, filtros por coluna (lista de valores com busca; *+ Coluna*
-  acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
-  justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
-  novo em até 10 min não consulta o banco outra vez.
-- **Resumo do dia:** envie a planilha do dia, mesmo sem as colunas de justificativa. Os agrupamentos da
-  planilha aparecem na hora; as mesmas regras da Planilha tratada rodam em segundo plano (com o banco) e entram os de
-  Justificativa × SLA e × Status, Responsável × SLA, Análise × SLA e Cliente × Status. Se o banco não responder, ficam os
-  da planilha. Abas Geral, B2C, ECOM PERSONA e B2B, em pedidos ou em peças: Status × SLA, Canal × Status, Data base × Status,
-  Detalhe da análise × Status e Mono/Multi × Status. Usa a aba Export ou, se não houver, a primeira com `Order`, `SLA` e
-  `Status`; as outras colunas são opcionais. O **Baixar Excel** traz todas as tabelas.
-- **Agregação:** os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
-  Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
-  o banco nem preenche o que ficou vazio. Nela os atrasos operacionais aparecem só com o que vem depois do `-`
-  (*Atraso Operacional - Picking* vira *Picking*), na tela e no Excel.
-- **Editar no navegador** (na Planilha tratada): `Justificativa` e `Responsavel` são editáveis como no Excel
-  (digitar, Enter/Tab, seleção com Shift ou arrastando, Ctrl+C/V, Ctrl+D, Delete, Ctrl+Z). As caixas marcam linhas para
-  aplicar a mesma justificativa em todas; o botão **Copiar orders** copia as orders separadas por vírgula (das linhas marcadas
-  ou, sem nenhuma marcada, de todo o filtro). Vale qualquer texto: as justificativas
-  **fora das regras** ficam guardadas e aparecem como sugestão nas próximas planilhas (dá para adicionar e remover); o
-  filtro *(vazio)* mostra as que faltam. As alteradas ficam destacadas, saem no
-  **Baixar Excel** e vão para a Agregação pelo **Ver na Agregação**. Cada alteração é gravada na hora na pasta `salvas/`
-  (fora do git); reabra por **Planilhas salvas**. O app não apaga essa pasta. Evite duas pessoas na mesma planilha.
-- **Consultar orders:** uma aba por consulta, cada uma com a sua caixa de orders ou arquivo. A consulta roda em segundo plano, em lotes
-  de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
-  lembra a última consulta feita nela.
-- As tabelas mostram até 2.000 linhas (o **Baixar Excel** traz todas), com **filtro** por texto e **ordenação**
-  clicando no cabeçalho.
+## Erros e como consertar
+
+**Antes de mexer no código**, tente nesta ordem:
+
+1. Veja se está na rede da empresa.
+2. Feche a janela do app e abra de novo pelo `iniciar.bat`. O app guarda resultados por 10 minutos: sem reabrir, a mesma
+   planilha pode voltar com o mesmo aviso.
+3. Teste só a conexão. Abra o terminal na pasta do projeto e rode (sem `.venv`, troque o começo por `py -3.14`):
+
+   ```bat
+   .venv\Scripts\python.exe -c "import banco; banco.criar_engine().connect(); print('Conectou')"
+   ```
+
+   Se aparecer **Conectou**, a rede, a senha e o certificado estão certos, e o problema é outro. Se não, a última parte da
+   mensagem está na tabela abaixo.
+
+### Ao abrir o app
+
+| O que aparece | Causa | Como consertar |
+|---|---|---|
+| *Nao achei o Python* | O Python não está instalado. | Instale o Python 3.14 e abra o `iniciar.bat` de novo. |
+| *Nao consegui instalar os pacotes* | Sem internet, ou a rede bloqueia o `pip`. | Tente em outra rede. Só é preciso na primeira vez ou quando o `requirements.txt` muda. |
+| *Nao achei o .env* | Falta o arquivo de senha. | Copie o `.env.example` para `.env` e preencha. |
+| *A porta 5012 ja esta em uso* | O app já está aberto, ou outro programa usa a porta. | Use o que já está aberto. Se não for ele, veja [como trocar a porta](#trocar-a-porta). |
+| *O app da porta 5012 nao respondeu* | O app fechou com erro ao iniciar. | Abra a janela *Rotina V330* na barra de tarefas: o erro está nas últimas linhas. |
+| `ModuleNotFoundError: No module named '...'` | Falta um pacote. | `.venv\Scripts\python.exe -m pip install -r requirements.txt` |
+| `SyntaxError` ou `IndentationError` | Uma linha do código foi editada errado. | O erro diz o arquivo e a linha. Corrija ou [desfaça](#desfazer-o-que-você-mudou). |
+
+### Conexão com o banco
+
+| O que aparece na mensagem | Causa | Como consertar |
+|---|---|---|
+| `2003: Can't connect` ... `Errno 10060` | O servidor não respondeu: quase sempre é estar **fora da rede da empresa**. | Conecte na rede ou VPN. Se já está nela, peça para a TI verificar o acesso à porta 3306. |
+| `2003: Can't connect` ... `getaddrinfo failed` | O endereço do servidor está errado, ou sem internet. | Confira o `DB_HOST` no `.env`. |
+| `2003: Can't connect` ... `Errno 10061` | O servidor recusou: porta errada. | Confira o `DB_PORT` no `.env` (o normal é 3306, ou sem a linha). |
+| `1045` ... `Access denied` | Usuário ou senha errados, ou a senha mudou. | Confira `DB_USER` e `DB_PASS` no `.env`. |
+| `1142` ... `command denied` | O usuário não tem acesso àquela tabela. | Peça `SELECT` na tabela que a mensagem cita. Até lá, [desligue a consulta](#destravar-na-emergência-qual-linha-comentar). |
+| `1146` ... `doesn't exist` ou `1054` ... `Unknown column` | A tabela ou a coluna mudou no Manhattan. | Corrija o nome no `packed.py`. Até lá, [desligue a consulta](#destravar-na-emergência-qual-linha-comentar). |
+| `3024` ... `maximum statement execution time exceeded` | A consulta passou de 1 minuto: banco lento. | Espere alguns minutos e reabra o app. |
+| *Certificado SSL não encontrado* | Falta o `azure-mysql-ca.pem`. | Copie o arquivo para o caminho que a mensagem mostra. |
+| *Não consegui tratar ...: 'DB_USER'* (ou `'DB_PASS'`, `'DB_HOST'`) | Falta essa linha no `.env`. | Preencha a linha e reabra o app. |
+
+### Planilha
+
+| O que aparece | Causa | Como consertar |
+|---|---|---|
+| *Worksheet named 'Export' not found* | A aba não se chama **Export**. | Renomeie a aba para `Export`. |
+| *a aba Export não tem as colunas: ...* | Falta uma coluna, ou ela mudou de nome. | Ajuste o cabeçalho na planilha para o nome da mensagem, igual até no acento. |
+| *File is not a zip file* | O arquivo não é `.xlsx` de verdade (é `.xls`, `.csv` ou está corrompido). | Abra no Excel e salve como **Pasta de Trabalho do Excel (.xlsx)**. |
+| *não tem a coluna "Data NF"* (aviso) | Sem essa coluna, *Sem nota* e *Impacto de nota* dos Packed não rodam. | Exporte com a coluna. O resto funciona normalmente. |
+| *ela está sem nenhuma justificativa* (na Agregação) | Foi enviada a planilha do dia, ainda sem tratar. | Trate em **Planilha tratada** e use **Ver na Agregação**. |
+
+### Telas e resultados
+
+| O que acontece | Causa | Como consertar |
+|---|---|---|
+| *Uma consulta não respondeu e a regra dela não foi aplicada* | Uma consulta **opcional** falhou. O resto está certo. | O fim do aviso diz qual. Reabra o app e envie de novo. |
+| *A planilha não está mais aberta* ou *Outra planilha foi aberta* | Outra guia abriu outra planilha. | Recarregue a página. As edições já gravadas estão em **Planilhas salvas**. |
+| *Não consegui gravar na pasta salvas* ou `WinError` com `salvas` | Disco cheio ou pasta sem permissão. | Libere espaço ou a permissão da pasta `salvas/`. |
+| *Internal Server Error* | Erro não previsto. | Veja as últimas linhas na janela do app: a última que cita um arquivo do projeto mostra onde foi. |
+| Muitas linhas com *Sem cliente* ou *Não achado no banco* | As orders não estão no banco, ou a consulta foi desligada. | Confira uma em **Consultar orders**. |
+| **RFCM** ou **Held for CM** parece errado | A tarefa pode não estar na tabela que o app usa. | **Consultar orders > Pick/Pack**, tabela *Order, OLPN e Task*, e compare com o Manhattan. |
+| A mudança no código não fez efeito | O app lê o código só ao abrir. | Feche a janela e abra de novo. |
+
+### `git pull` não funciona
+
+| O que aparece | Como consertar |
+|---|---|
+| *Your local changes ... would be overwritten by merge* | Você mudou um arquivo que também mudou no GitHub. Guarde a sua mudança com `git stash` e rode `git pull`. Para trazê-la de volta: `git stash pop`. |
+
+## Destravar na emergência: qual linha comentar
+
+Use só quando uma consulta está com defeito e você precisa da planilha **agora**. Se o problema é a rede ou a senha,
+conserte a conexão: comentar linhas faz sair uma planilha incompleta.
+
+**Como fazer:**
+
+1. Abra o `regras.py`, ache a linha pelo número ou procure o texto com `Ctrl+F`. Os números valem para esta versão: se o
+   arquivo mudar, confie no texto.
+2. Ponha `# ` na frente da linha e escreva a linha nova **logo abaixo, com os mesmos espaços no começo**.
+3. Salve, feche o app e abra de novo.
+4. Quando o banco voltar, [desfaça](#desfazer-o-que-você-mudou).
+
+Exemplo, com a consulta de cliente:
+
+```python
+    # clientes = _clientes(engine, df['Order'].unique().tolist())
+    clientes = packed.clientes(None, [])
+```
+
+### Consultas que travam tudo
+
+Se uma destas falha, a tela mostra *Não consegui tratar...* e a planilha não sai. A mensagem traz a consulta inteira; a
+palavra da primeira coluna diz qual é.
+
+| A mensagem contém | Linha do `regras.py` para comentar | Escreva no lugar | O que se perde |
+|---|---|---|---|
+| `TYPE_ID IN ('PICK/PACK', 'PACK')` | **113** `tasks = packed.tarefa_mais_recente(...)` | `tasks = packed.tarefa_mais_recente(packed.tarefas_abertas(None, []))` | Picking e Packing dos Allocated. **Troque também a linha 155** (tabela de baixo), senão orders em Picking podem sair como RFCM ou Held for CM. |
+| `THEN 'Meli'` | **118** `clientes = _clientes(...)` | `clientes = packed.clientes(None, [])` | O cliente: todos ficam *Sem cliente*. |
+| `qty_etiqueta` | **175** `cartons_packed = _cartons(...)` | `cartons_packed = packed.cartons(None, [])` | *Sem Marketplace*. Algumas dessas orders podem sair como *Impacto de nota*. |
+| `SINGLE_UNIT_ORDER` | **187** `deliv, criteria_order, erro_criteria = _deliveries(...)` | `deliv, criteria_order, erro_criteria = pd.DataFrame(), {}, None` | A coluna Análise dos Packed: todos ficam *Não achado no banco*. |
+
+### Consultas que só dão aviso
+
+Estas não travam. Desligue só se estiverem demorando ou se o aviso atrapalhar.
+
+| Consulta | Linha do `regras.py` para comentar | Escreva no lugar | O que se perde |
+|---|---|---|---|
+| RFCM e Held for CM | **155** `cm, erro_cm = _falta_cm(...)` | `cm, erro_cm = {}, None` | Essas duas justificativas: as orders ficam vazias. |
+| Activity tracking (`B2C_LABEL`) | **79** `return packed.com_criteria(...), ...` | `return d, {}, None` | A Criteria da order e parte das *Impressoras PutWall*. |
+| Local da OLPN (Packing do B2B) | **198** `local, erro_local = _local_olpn(...)` | `local, erro_local = {}, 'desligado'` | O local na Análise dos Packing do B2B. O aviso continua, com a palavra *desligado*. |
+
+**Sem banco nenhum:** troque as linhas **113, 118, 155, 175, 187 e 198**. A planilha sai só com as regras que não usam o
+banco: Cancelamento, Divergência, Shipped, Loaded, Cancelled, Shortage, Sem nota e Impacto de nota.
+
+### Desligar uma regra
+
+Para uma regra parar de preencher, comente a linha dela no `regras.py`. Aqui não é preciso escrever nada no lugar, menos
+onde a tabela diz `pass`. As orders seguem para as próximas regras.
+
+| Regra | Linha |
+|---|---|
+| Pedido de Cancelamento, pelo Detalhe_Analise | 143 |
+| Pedido de Divergência | 144 |
+| Shipped → Issue de Interface | 146 |
+| Loaded → Impacto de nota | 148 |
+| Cancelled → Pedido de Cancelamento | 159 |
+| Shortage | 161 |
+| Packed → Sem nota | 171, e escreva `pass` no lugar |
+| Packed → Sem Marketplace | 176 e 177 (as duas) |
+| Packed → Impacto de nota | 182 |
+
+Para desligar Picking ou Packing (150 e 151), troque também a linha 155, pelo mesmo motivo da tabela acima.
+
+### A pasta `salvas/` não grava
+
+Se a planilha não sai por causa da pasta `salvas/`, comente no `app_flask.py` a linha **207**,
+`edicao.salvar({**p, "fim": time.time()})`. A planilha abre e o Excel baixa, mas **as edições na tela não funcionam** e ela
+não aparece em Planilhas salvas.
+
+### Trocar a porta
+
+No `iniciar.bat`, troque `5012` pela porta nova nas linhas **36, 37 e 38**. Ao abrir pelo atalho, a `FLASK_PORT` do `.env` não
+vale: quem manda é o `iniciar.bat`.
+
+### Desfazer o que você mudou
+
+Veja o que mudou e depois volte o arquivo ao último commit:
+
+```bat
+git diff
+git restore regras.py
+```
+
+O `git restore` apaga as mudanças do arquivo que ainda não têm commit: veja o `git diff` antes. Se mexeu em outro arquivo,
+troque o nome.
 
 ## Configuração (.env)
 
@@ -85,10 +222,9 @@ O certificado da Azure (`azure-mysql-ca.pem`) fica na pasta do projeto e também
 
 ## Planilha de entrada
 
-Envie a planilha do dia no campo **Planilha de entrada**, no topo do app. O nome do arquivo não importa: o app lê a aba
-**Export** e confere se ela tem as colunas usadas (abaixo); se faltar a aba ou alguma coluna, a tela diz o quê. Sem
-upload, o app usa `Base Justificativa peças.xlsx` da pasta do projeto, se existir. A aba Export traz tudo junto e o app
-separa pela coluna `SLA`:
+Envie a planilha do dia em **Planilha tratada**. O nome do arquivo não importa: o app lê a aba **Export** e confere as
+colunas (abaixo); se faltar alguma, a tela diz qual. O botão *Usar a da pasta do projeto* lê o arquivo
+`Base Justificativa peças.xlsx`, se ele estiver na pasta. O app separa as linhas pela coluna `SLA`:
 
 | Aba | SLA |
 |---|---|
@@ -174,29 +310,51 @@ essas duas regras não rodam.
 
 ## Telas
 
-- **Tabela B2C:** os pedidos B2C com as colunas calculadas. Filtros em cima da tabela, por qualquer coluna, e os
-  números de linhas, pedidos sem justificativa e Packed.
-- **Tabela ECOM PERSONA** e **Tabela B2B:** o mesmo para os pedidos ECOM PERSONA e B2B (cada uma com filtros próprios).
-- O botão **Baixar Excel** das tabelas gera uma planilha sem a coluna do índice, com as abas **B2C**, **ECOM PERSONA** e
-  **B2B**, todas com as regras aplicadas (a da tela aberta sai com os filtros).
-- **Agrupamentos:** Justificativa × SLA, e Cliente × Tipo em pedidos e em peças, numa aba para cada: B2C, ECOM PERSONA e B2B.
-- **Consultar orders:** **não depende da planilha**: abre e consulta mesmo sem planilha nenhuma. Uma aba para cada
-  consulta, cada uma com a **sua caixa de orders** (uma por linha, ou separadas por vírgula ou espaço) **ou um
-  arquivo** (Excel/CSV pela coluna *Order*, ou a primeira coluna; ou TXT), o seu botão **Consultar** e o seu **Baixar
-  Excel**. Até 30.000 orders: acima de 500, o app consulta **em lotes de 500** (barra de andamento) e junta os
-  resultados numa tabela só; cada lote fica em cache por 10 min. Tudo só leitura; lote ou consulta que falhar vira
-  aviso e o resto segue. Cada aba mostra uma tabela por order e o detalhe:
+- **Planilha tratada:** envie a planilha, use a da pasta do projeto ou a **planilha de teste**; as regras rodam em segundo plano, com
+  barra de andamento (uma etapa por aba). Depois, as abas **Tabela B2C**, **Tabela ECOM PERSONA**, **Tabela B2B** e
+  **Agrupamentos**. Nas tabelas, filtros por coluna (lista de valores com busca; *+ Coluna*
+  acrescenta outras; cada filtro ativo vira uma etiqueta com ×), os números de linhas, sem justificativa, com
+  justificativa e Packed, e o **Baixar Excel** com as três abas (a aberta sai filtrada). A mesma planilha enviada de
+  novo em até 10 min não consulta o banco outra vez.
+- **Resumo do dia:** envie a planilha do dia, mesmo sem as colunas de justificativa. Os agrupamentos da
+  planilha aparecem na hora; as mesmas regras da Planilha tratada rodam em segundo plano (com o banco) e entram os de
+  Justificativa × SLA e × Status, Responsável × SLA, Análise × SLA e Cliente × Status. Se o banco não responder, ficam os
+  da planilha. Abas Geral, B2C, ECOM PERSONA e B2B, em pedidos ou em peças: Status × SLA, Canal × Status, Data base × Status,
+  Detalhe da análise × Status e Mono/Multi × Status. Usa a aba Export ou, se não houver, a primeira com `Order`, `SLA` e
+  `Status`; as outras colunas são opcionais. O **Baixar Excel** traz todas as tabelas.
+- **Agregação:** os mesmos agrupamentos, com os seus ajustes. Trate a planilha em *Planilha tratada*, baixe o
+  Excel (sem filtro), ajuste as justificativas e envie o arquivo aqui. O app junta as três abas e só agrupa: não consulta
+  o banco nem preenche o que ficou vazio. Nela os atrasos operacionais aparecem só com o que vem depois do `-`
+  (*Atraso Operacional - Picking* vira *Picking*), na tela e no Excel.
+- **Editar no navegador** (na Planilha tratada): `Justificativa` e `Responsavel` são editáveis como no Excel
+  (digitar, Enter/Tab, seleção com Shift ou arrastando, Ctrl+C/V, Ctrl+D, Delete, Ctrl+Z). As caixas marcam linhas para
+  aplicar a mesma justificativa em todas; o botão **Copiar orders** copia as orders separadas por vírgula (das linhas marcadas
+  ou, sem nenhuma marcada, de todo o filtro). Vale qualquer texto: as justificativas
+  **fora das regras** ficam guardadas e aparecem como sugestão nas próximas planilhas (dá para adicionar e remover); o
+  filtro *(vazio)* mostra as que faltam. As alteradas ficam destacadas, saem no
+  **Baixar Excel** e vão para a Agregação pelo **Ver na Agregação**. Cada alteração é gravada na hora na pasta `salvas/`
+  (fora do git); reabra por **Planilhas salvas**. O app não apaga essa pasta. Evite duas pessoas na mesma planilha.
+- **Consultar orders:** não depende da planilha. Uma aba por consulta, cada uma com a sua caixa de orders ou arquivo
+  (Excel/CSV pela coluna *Order*, ou TXT), até 30.000 orders. A consulta roda em segundo plano, em lotes
+  de 500, com barra de andamento; cada lote fica em cache por 10 min e o resultado fica disponível por 1 h. Cada aba
+  lembra a última consulta feita nela.
+- As tabelas mostram até 2.000 linhas (o **Baixar Excel** traz todas), com **filtro** por texto e **ordenação**
+  clicando no cabeçalho.
+- **Visual:** tema claro ou escuro e menu lateral que recolhe. Não usa nada da internet: funciona na rede da empresa.
+- **Na rede:** por padrão só este computador acessa. `FLASK_HOST=0.0.0.0` no `.env` abre para os outros da rede.
 
-  | Aba | O que traz |
-  |---|---|
-  | Packed | os cartons das deliveries com **os dois IFs**; por order, a **Análise** do IF que vale para ela (B2C para os clientes Ecom: Meli, Magalu, Netshoes, Centauro, Dafiti, Ecom Regular/Persona, SAC; B2B para o resto), status, NF, PIN e Criteria da order |
-  | Packing B2B | o **local atual** (current location) dos cartons da order, que é a Análise das linhas Packing do B2B |
-  | Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
-  | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated; sem tarefa, RFCM ou Held for CM, com a tabela **Order, OLPN e Task** para conferir |
-  | Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
-  | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
+**Abas de Consultar orders:**
 
-  Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
+| Aba | O que traz |
+|---|---|
+| Packed | os cartons das deliveries com **os dois IFs**; por order, a **Análise** do IF que vale para ela (B2C para os clientes Ecom: Meli, Magalu, Netshoes, Centauro, Dafiti, Ecom Regular/Persona, SAC; B2B para o resto), status, NF, PIN e Criteria da order |
+| Packing B2B | o **local atual** (current location) dos cartons da order, que é a Análise das linhas Packing do B2B |
+| Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
+| Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated; sem tarefa, RFCM ou Held for CM, com a tabela **Order, OLPN e Task** para conferir |
+| Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
+| Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
+
+Order que o banco não tem sai como *Não achado no banco* (ou *Sem ...*, conforme a aba).
 
 ## Estrutura do projeto
 
