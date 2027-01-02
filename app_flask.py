@@ -65,7 +65,7 @@ _jobs = {}               # id -> dados da consulta (andamento e resultado)
 _planilhas = {}          # id -> planilha tratada (andamento, abas, avisos)
 _resumos = {}            # id -> planilha do Resumo do dia ou da Agregação (as partes e o Excel)
 PLANILHA_PADRAO = os.path.join(banco.PASTA_PROJETO, "Base Justificativa peças.xlsx")
-PLANILHA_TESTE = os.path.join(banco.PASTA_PROJETO, "exemplos", "planilha_teste.xlsx")   # dados inventados
+PLANILHA_TESTE = os.path.join(banco.PASTA_APP, "exemplos", "planilha_teste.xlsx")   # dados inventados
 FILTROS_PADRAO = ["Status", "Type", "Justificativa", "Responsavel", "Cliente", "Tipo", "Análise"]
 
 
@@ -314,7 +314,7 @@ def planilha_enviada():
     if escolha in ("pasta", "teste"):
         arq = PLANILHA_PADRAO if escolha == "pasta" else PLANILHA_TESTE
         if not os.path.exists(arq):
-            raise ValueError(f"Não achei {os.path.relpath(arq, banco.PASTA_PROJETO)}.")
+            raise ValueError(f"Não achei {os.path.basename(arq)}.")
         with open(arq, "rb") as f:
             return f.read(), (f"{os.path.basename(arq)} (da pasta do projeto)" if escolha == "pasta"
                               else "Planilha de teste (dados inventados)")
@@ -604,12 +604,19 @@ def excel_resumo(pagina):
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
-if __name__ == "__main__":
+def porta():
+    return int(os.environ.get("FLASK_PORT") or 5012)
+
+
+def servir():
     host = os.environ.get("FLASK_HOST", "127.0.0.1")
-    porta = int(os.environ.get("FLASK_PORT") or 5012)
-    print(f"Rotina V330 (Flask) em http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{porta}")
+    print(f"Rotina V330 (Flask) em http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{porta()}")
     try:
         from waitress import serve
-        serve(app, host=host, port=porta, threads=8)
+        serve(app, host=host, port=porta(), threads=8)
     except ImportError:
-        app.run(host=host, port=porta, threaded=True)
+        app.run(host=host, port=porta(), threaded=True)
+
+
+if __name__ == "__main__":
+    servir()

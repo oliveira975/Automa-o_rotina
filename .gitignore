@@ -11,6 +11,9 @@
 !exemplos/planilha_teste.xlsx
 # planilhas editadas no navegador (Flask)
 salvas/
+# o .exe (gerar_exe.bat)
+build/
+dist/
 # ambiente Python
 .venv/
 __pycache__/

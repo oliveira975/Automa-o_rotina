@@ -11,6 +11,7 @@ App em [Flask](https://flask.palletsprojects.com) que lê a planilha V330 (aba *
 ## Sumário
 
 - [Como abrir o app](#como-abrir-o-app)
+- [Gerar o .exe](#gerar-o-exe)
 - [Uso no dia a dia](#uso-no-dia-a-dia)
 - [Erros e como consertar](#erros-e-como-consertar)
 - [Destravar na emergência: qual linha comentar](#destravar-na-emergência-qual-linha-comentar)
@@ -42,6 +43,35 @@ py -3.14 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe app_flask.py
 ```
+
+## Gerar o .exe
+
+O `.exe` abre o app num computador **sem Python**. Ele é gerado à parte, com dois cliques no `gerar_exe.bat`.
+
+**No computador que vai gerar** (precisa de Python 3.14 e internet; o `.env` não é necessário):
+
+1. Baixe o projeto com `git clone` ou `git pull`.
+2. Dê dois cliques no `gerar_exe.bat`. Ele instala os pacotes e o PyInstaller e leva alguns minutos.
+3. O resultado é um arquivo só: `dist\Rotina_V330.exe`.
+
+**No computador que vai usar**, deixe na **mesma pasta**:
+
+- `Rotina_V330.exe`
+- `.env`, com o usuário e a senha do banco
+- `azure-mysql-ca.pem`
+
+Dois cliques no `.exe` abrem o app no navegador. A pasta `salvas/` é criada ao lado dele. Para parar, feche a janela preta.
+
+- **A senha não entra no `.exe`.** Quem receber o `.env` junto recebe a senha do banco.
+- **Mudou o código?** O `.exe` não se atualiza sozinho, nem com `git pull`: gere de novo. Vale também para as linhas que
+  você comentar na [emergência](#destravar-na-emergência-qual-linha-comentar).
+
+| O que aparece | Como consertar |
+|---|---|
+| *Não achei o .env* | Ponha o `.env` na pasta que a mensagem mostra, ao lado do `.exe`. |
+| *O dist\Rotina_V330.exe esta aberto* (ao gerar) | Feche a janela do app e rode o `gerar_exe.bat` de novo. |
+| O Windows ou o antivírus bloqueia o `.exe` | É comum em `.exe` sem assinatura digital. Peça a liberação para a TI. Enquanto isso, use o `iniciar.bat`. |
+| Demora para abrir | É normal: a cada abertura ele se descompacta numa pasta temporária. |
 
 ## Uso no dia a dia
 
@@ -369,6 +399,7 @@ consultas.py      a página Consultar orders: uma função por consulta (arquivo
 sql/cliente_order.sql  Cliente, SLA e Canal de cada order (aba Cliente)
 exemplos/planilha_teste.xlsx  planilha de teste com dados INVENTADOS (428 linhas, todas as regras); planilha_teste.py gera de novo
 iniciar.bat       inicia o app e abre no navegador
+gerar_exe.bat     gera o dist\Rotina_V330.exe com o PyInstaller; exe.py é a entrada dele
 requirements.txt  dependências (versões fixas)
 .env.example      modelo do .env
 ```

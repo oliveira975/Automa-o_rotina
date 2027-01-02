@@ -4,12 +4,16 @@ Lê DB_USER, DB_PASS, DB_HOST, DB_PORT e DB_SSL_CA do .env da pasta do projeto (
 vale mais que o .env).
 """
 import os
+import sys
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
-PASTA_PROJETO = os.path.dirname(os.path.abspath(__file__))
+# PASTA_APP: o que vem com o app (templates, sql, exemplos). PASTA_PROJETO: o que é do usuário (.env, certificado, salvas/,
+# planilha). São a mesma pasta, menos no .exe: lá o app fica numa pasta temporária e o resto, ao lado do .exe.
+PASTA_APP = os.path.dirname(os.path.abspath(__file__))
+PASTA_PROJETO = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else PASTA_APP
 load_dotenv(os.path.join(PASTA_PROJETO, ".env"))
 
 
