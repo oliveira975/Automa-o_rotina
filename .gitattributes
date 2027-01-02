@@ -1,0 +1,2 @@
+# os .bat sempre com quebra de linha do Windows, tambem no Download ZIP do GitHub
+*.bat text eol=crlf
