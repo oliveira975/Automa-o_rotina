@@ -5,7 +5,7 @@ Dados inventados (sorteio com semente fixa), só para exercitar a automação:
   default_pickpack.tsk_task_detail     -> tasks PICK/PACK e PACK das ordens Allocated
   default_dcorder.dco_order            -> tipo/referência (coluna Cliente) e status/NF da ordem (deliveries)
   default_dcorder.dco_order_note       -> nota fiscal da ordem (regra Sem Marketplace)
-  default_pickpack.ppk_olpn            -> cartons das ordens Packed (posição, status, tracking)
+  default_pickpack.ppk_olpn            -> cartons das ordens Packed, Packing e Allocated (posição, status, tracking)
   default_pickpack.ppk_olpn_document   -> etiquetas e Danfe de cada carton
   default_task.tsk_activity_tracking   -> última Criteria de cada carton (B2C_LABEL) e de cada order
 
@@ -114,6 +114,23 @@ for o in ordens.loc[ordens["Status"].isin(["Packed", "Packing"]), "Order"]:
     if rnd.random() < 0.3:   # atividade só da order, sem carton (ex.: liberação da onda)
         atividades.append((ORG, o, None, rnd.choice(["WAVE_RELEASE", "ORDER_PLANNING"]), min_atras(5, 60 * 24 * 3)))
 
+# Allocated: ~75% têm 1 ou 2 cartons; as outras não têm nenhum (sem tarefa = RFCM). As tarefas da order ficam no primeiro
+# carton; o segundo fica sem tarefa. Das orders sem tarefa, parte ganha uma já concluída (não é Held for CM).
+olpn_da_order = {}
+com_tarefa = {t[1] or t[0] for t in tasks}
+for o in ordens.loc[ordens["Status"] == "Allocated", "Order"]:
+    d = info.get(o)
+    if d is None or rnd.random() >= 0.75:
+        continue
+    for k in range(rnd.choice([1, 1, 2])):
+        n += 1
+        olpns.append((ORG, ORG, "CID000068", f"C{n:09d}", o, d[3], rnd.choice(["1000"] * 9 + ["9000"]), None,
+                      min_atras(5, 600), None, None))
+        olpn_da_order.setdefault(o, f"C{n:09d}")
+        if o not in com_tarefa and rnd.random() < 0.4:
+            tasks.append((o, None, "PICK/PACK", "8000", min_atras(60, 3000), f"C{n:09d}"))
+tasks = [(*t[:5], t[5] if len(t) > 5 else olpn_da_order.get(t[1] or t[0]), f"WRPICK{i:010d}") for i, t in enumerate(tasks)]
+
 DDL = [
     "CREATE DATABASE IF NOT EXISTS default_pickpack",
     "CREATE DATABASE IF NOT EXISTS default_dcorder",
@@ -122,7 +139,8 @@ DDL = [
     " default_dcorder.dco_order, default_dcorder.dco_order_note, default_task.tsk_activity_tracking",
     """CREATE TABLE default_pickpack.tsk_task_detail (
         TASK_DETAIL_ID BIGINT AUTO_INCREMENT PRIMARY KEY, ORDER_ID VARCHAR(50), ORIGINAL_ORDER_ID VARCHAR(50),
-        TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, ORG_ID VARCHAR(20) DEFAULT 'BR_5078',
+        TYPE_ID VARCHAR(20), STATUS VARCHAR(10), CREATED_TIMESTAMP DATETIME, OLPN_ID VARCHAR(30), TASK_ID VARCHAR(30),
+        ORG_ID VARCHAR(20) DEFAULT 'BR_5078',
         FACILITY_ID VARCHAR(20) DEFAULT 'BR_5078', ACTUAL_END_TIME DATETIME, KEY (ORDER_ID), KEY (ORIGINAL_ORDER_ID))""",
     """CREATE TABLE default_dcorder.dco_order (
         PK BIGINT PRIMARY KEY, ORG_ID VARCHAR(20), ORDER_ID VARCHAR(50), ORDER_TYPE VARCHAR(10),
@@ -175,7 +193,8 @@ AJUSTES = [
     " LAST_LOCATION_ID = ELT(CHAR_LENGTH(OLPN_ID) % 3 + 1, 'AUD-01', 'AUD-02', 'PW-0101')",
 ]
 INSERTS = [
-    ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP)", tasks),
+    ("default_pickpack.tsk_task_detail (ORDER_ID, ORIGINAL_ORDER_ID, TYPE_ID, STATUS, CREATED_TIMESTAMP,"
+     " OLPN_ID, TASK_ID)", tasks),
     ("default_dcorder.dco_order (PK, ORG_ID, ORDER_ID, ORDER_TYPE, EXT_DHL_CUST_ORD_REF, MINIMUM_STATUS,"
      " MAXIMUM_STATUS, BILLING_ACCOUNT_NUMBER, SINGLE_UNIT_ORDER, DESTINATION_ADDRESS_STATE)", dco),
     ("default_dcorder.dco_order_note (ORDER_PK, NOTE_TEXT)", notas),

@@ -31,6 +31,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 import banco
 import consultas
 import edicao
+import packed
 import regras
 
 app = Flask(__name__)
@@ -284,8 +285,8 @@ def tabela_editavel(p, aba, d):
     return "".join(partes) + "</tbody></table>"
 
 
-JUSTIFICATIVAS_DAS_REGRAS = ["Atraso Operacional - Picking", regras.PACK_PUTWALL, regras.PACK_AUDITORIA, "Sem nota",
-                             "Sem Marketplace", "Impacto de nota", "Issue de Interface", "Shortage",
+JUSTIFICATIVAS_DAS_REGRAS = ["Atraso Operacional - Picking", regras.PACK_PUTWALL, regras.PACK_AUDITORIA, packed.RFCM,
+                             packed.HELD_CM, "Sem nota", "Sem Marketplace", "Impacto de nota", "Issue de Interface", "Shortage",
                              "Pedido de Cancelamento", "Pedido de Divergência"]
 
 

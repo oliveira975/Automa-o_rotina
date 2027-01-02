@@ -89,12 +89,22 @@ def _local_olpn(engine, orders):
         return {}, f"Local da OLPN: {e}"
 
 
+def _falta_cm(engine, orders):
+    if not orders:
+        return {}, None
+    try:
+        with engine.connect() as conn:
+            return packed.falta_cm(packed.olpns_tarefas(conn, orders)), None
+    except Exception as e:  # noqa: BLE001
+        return {}, f"RFCM / Held for CM: {e}"
+
+
 # ---------------------------------------------------------------- regras
 def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, com_local_packing=False):
     """As regras de justificativa (B2C, ECOM PERSONA e B2B usam as mesmas; no B2B mudam a do Allocated em PACK,
     just_pack, e a fórmula SE do Packed que vai para a coluna Análise, formula).
     com_local_packing (B2B) põe na Análise das linhas Packing o local atual dos cartons (OLPN).
-    Devolve (tabela, erro do activity tracking ou do local da OLPN, ou None)."""
+    Devolve (tabela, erro do RFCM / Held for CM, do activity tracking ou do local da OLPN, ou None)."""
     df = df.copy()
     tem_data_nf = 'Data NF' in df.columns
     df['Order'] = df['Order'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
@@ -140,6 +150,12 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
     df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PICK/PACK'), ['Justificativa','Responsavel']] = ['Atraso Operacional - Picking', 'Dhl']
     df.loc[vazio() & (df['Status'] == 'Allocated') & (df['Type'] == 'PACK'), ['Justificativa','Responsavel']] = [just_pack, 'Dhl']
 
+    # Allocated sem PICK/PACK e sem PACK abertas: sem OLPN = Ready for CM (RFCM); alguma OLPN sem tarefa = Held for CM
+    resto = vazio() & (df['Status'] == 'Allocated')
+    cm, erro_cm = _falta_cm(engine, df.loc[resto, 'Order'].unique().tolist())
+    for just in (packed.RFCM, packed.HELD_CM):
+        df.loc[resto & (df['Order'].map(cm) == just), ['Justificativa','Responsavel']] = [just, 'Dhl']
+
     df.loc[vazio() & (df['Status'] == 'Cancelled'), ['Justificativa','Responsavel']] = ['Pedido de Cancelamento', 'Adidas']
 
     df.loc[vazio() & (df['Status'] == 'Shortage'), ['Justificativa','Responsavel']] = ['Shortage', 'Dhl']
@@ -184,7 +200,7 @@ def aplicar_regras(df, engine, just_pack=PACK_PUTWALL, formula=packed.formula, c
             df.loc[eh_packing, 'Análise'] = df.loc[eh_packing, 'Order'].map(local).fillna(falta).to_numpy(dtype=object)
             erro_criteria = erro_criteria or erro_local
 
-    return df, erro_criteria
+    return df, ' | '.join(e for e in (erro_cm, erro_criteria) if e) or None
 
 
 def processar(conteudo, engine, ao_terminar=None):

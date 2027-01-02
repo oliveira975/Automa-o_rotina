@@ -75,6 +75,63 @@ def tarefa_mais_recente(t):
             .drop_duplicates('Order').drop(columns='_pick'))
 
 
+# Allocated sem PICK/PACK e sem PACK abertas: Order -> OLPN -> Task. As OLPNs e as tarefas canceladas (9000) não contam.
+# As tarefas são buscadas pela order (como na SQL_TAREFAS) e casadas com a OLPN no pandas. Limite de 1 min cada.
+SQL_OLPNS = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ ord.ORDER_ID, olpn.OLPN_ID, olpn.STATUS
+    FROM default_dcorder.dco_order ord
+    LEFT JOIN default_pickpack.ppk_olpn olpn
+           ON olpn.ORG_ID = ord.ORG_ID AND olpn.ORDER_ID = ord.ORDER_ID AND olpn.STATUS <> '9000'
+    WHERE ord.ORG_ID = :org
+      AND ord.ORDER_ID IN :orders
+    ORDER BY ord.ORDER_ID, olpn.OLPN_ID
+""").bindparams(bindparam('orders', expanding=True))
+SQL_TAREFAS_OLPN = text("""
+    SELECT /*+ MAX_EXECUTION_TIME(60000) */ OLPN_ID, TASK_ID, TYPE_ID, STATUS
+    FROM default_pickpack.tsk_task_detail
+    WHERE ORDER_ID IN :orders AND STATUS <> '9000' AND OLPN_ID IS NOT NULL
+    UNION
+    SELECT OLPN_ID, TASK_ID, TYPE_ID, STATUS
+    FROM default_pickpack.tsk_task_detail
+    WHERE ORIGINAL_ORDER_ID IN :orders AND STATUS <> '9000' AND OLPN_ID IS NOT NULL
+""").bindparams(bindparam('orders', expanding=True))
+STATUS_TAREFA = {'1000': 'Created', '2000': 'Held', '3000': 'Ready For Assignment', '5000': 'Assigned',
+                 '7000': 'In Progress', '8000': 'Completed'}
+RFCM = 'Atraso operacional - RFCM'
+HELD_CM = 'Atraso operacional - Held for CM'
+
+
+def olpns_tarefas(conn, orders):
+    """Order, OLPN e Task: uma linha por OLPN da order (OLPN vazia se a order não tem nenhuma), com as tarefas dela.
+    A order que não está no banco fica de fora."""
+    orders = list(dict.fromkeys(str(o) for o in orders))
+    olpns, tarefas = [], []
+    for i in range(0, len(orders), LOTE_TAREFAS):
+        lote = orders[i:i + LOTE_TAREFAS]
+        olpns.append(pd.read_sql(SQL_OLPNS, conn, params={'org': ORG, 'orders': lote}))
+        tarefas.append(pd.read_sql(SQL_TAREFAS_OLPN, conn, params={'orders': lote}))
+    if not olpns:
+        return pd.DataFrame(columns=['Order', 'OLPN', 'Status OLPN', 'Tem tarefa', 'Task', 'Tipo da tarefa', 'Status da tarefa'])
+    txt = lambda s: s.astype(object).where(s.notna(), '').astype(str).str.strip()  # noqa: E731
+    o, t = pd.concat(olpns, ignore_index=True), pd.concat(tarefas, ignore_index=True)
+    por_olpn = t.assign(OLPN_ID=txt(t['OLPN_ID']), STATUS=txt(t['STATUS']).map(lambda v: STATUS_TAREFA.get(v, v))).groupby('OLPN_ID')
+    olpn = txt(o['OLPN_ID'])
+    lista = lambda col: olpn.map({k: ' / '.join(sorted({x for x in txt(v) if x})) for k, v in por_olpn[col]}).fillna('')  # noqa: E731
+    return pd.DataFrame({
+        'Order': o['ORDER_ID'].astype(str), 'OLPN': olpn,
+        'Status OLPN': txt(o['STATUS']).map(lambda v: STATUS_CARTON.get(v, v)),
+        'Tem tarefa': olpn.isin(por_olpn.groups).map({True: 'Sim', False: 'Não'}),
+        'Task': lista('TASK_ID'), 'Tipo da tarefa': lista('TYPE_ID'), 'Status da tarefa': lista('STATUS')})
+
+
+def falta_cm(d):
+    """{Order: RFCM ou HELD_CM} do olpns_tarefas: sem OLPN = Ready for CM; alguma OLPN sem tarefa = Held for CM. A order
+    com tarefa em todas as OLPNs fica de fora. Só vale para Allocated sem PICK/PACK e sem PACK abertas."""
+    sem_olpn = d['OLPN'] == ''
+    return {**dict.fromkeys(d.loc[~sem_olpn & (d['Tem tarefa'] == 'Não'), 'Order'], HELD_CM),
+            **dict.fromkeys(d.loc[sem_olpn, 'Order'], RFCM)}
+
+
 def clientes(conn, orders):
     if not orders:
         return pd.DataFrame(columns=['Order', 'Cliente'])

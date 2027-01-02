@@ -37,7 +37,7 @@
 {% elif r and r.falha %}
   <div class="alerta erro"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>Não consegui buscar as justificativas; abaixo, só os agrupamentos da planilha. {{ r.falha }}</span></div>
 {% elif r and r.erro %}
-  <div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL ou local da OLPN). {{ r.erro }}</span></div>
+  <div class="alerta"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 10v4M12 17h.01"/></svg><span>Uma consulta não respondeu e a regra dela não foi aplicada (activity tracking / B2C_LABEL, RFCM / Held for CM ou local da OLPN). {{ r.erro }}</span></div>
 {% endif %}
 
 {% if r %}

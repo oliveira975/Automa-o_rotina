@@ -147,9 +147,15 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
 | Loaded | | Impacto de nota | Adidas |
 | Allocated | Tarefa aberta mais recente é PICK/PACK | Atraso Operacional - Picking | Dhl |
 | Allocated | Tarefa aberta mais recente é PACK | Atraso operacional - Packing putwall (B2B: Packing auditoria) | Dhl |
+| Allocated | Sem PICK/PACK e sem PACK abertas, e a order **não tem OLPN** (Ready for CM) | Atraso operacional - RFCM | Dhl |
+| Allocated | Sem PICK/PACK e sem PACK abertas, e alguma **OLPN** da order **não tem tarefa** | Atraso operacional - Held for CM | Dhl |
 | Cancelled | | Pedido de Cancelamento | Adidas |
 | Shortage | | Shortage | Dhl |
 | Released | | (regra pendente) | |
+
+OLPN e tarefa canceladas (9000) não contam. Ficam sem justificativa a Allocated que não está no banco e a que tem, em
+todas as OLPNs, tarefa que não é PICK/PACK ou PACK aberta (por exemplo, já concluída). A tarefa é ligada pela `OLPN_ID`. Se a consulta não responder, a tela avisa e
+essas duas regras não rodam.
 
 **3. Packed, nesta sequência**
 
@@ -193,7 +199,7 @@ As regras rodam nesta ordem. Cada uma só preenche o que as anteriores deixaram 
   | Packed | os cartons das deliveries com **os dois IFs**; por order, a **Análise** do IF que vale para ela (B2C para os clientes Ecom: Meli, Magalu, Netshoes, Centauro, Dafiti, Ecom Regular/Persona, SAC; B2B para o resto), status, NF, PIN e Criteria da order |
   | Packing B2B | o **local atual** (current location) dos cartons da order, que é a Análise das linhas Packing do B2B |
   | Marketplace | os cartons Ecom de 7000 a 7800 (etiquetas, Danfe, NF, minutos parado) e a regra *Sem Marketplace* |
-  | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated |
+  | Pick/Pack | as tarefas PICK/PACK e PACK em aberto e a justificativa que a mais recente dá no Allocated; sem tarefa, RFCM ou Held for CM, com a tabela **Order, OLPN e Task** para conferir |
   | Activity tracking | o passo a passo dos últimos 7 dias e, por order, a última atividade, o último local e a última Criteria |
   | Cliente | `sql/cliente_order.sql`: Cliente, SLA e Canal, com os campos de onde saem; e *Orders por cliente* |
 

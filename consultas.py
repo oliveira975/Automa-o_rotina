@@ -193,7 +193,9 @@ def consulta_marketplace(conn, orders):
 
 
 def consulta_pickpack(conn, orders):
-    """Pick/Pack: as tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do Allocated."""
+    """Pick/Pack: as tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do Allocated.
+    Sem tarefa aberta: RFCM (sem OLPN) ou Held for CM (alguma OLPN sem tarefa). A tabela
+    Order, OLPN e Task mostra de onde isso sai."""
     erros = {}
     t = tenta(erros, "Tarefas", lambda: packed.tarefas_abertas(conn, orders))
     if t is None:
@@ -213,7 +215,12 @@ def consulta_pickpack(conn, orders):
         "PACK": "Packing putwall (B2C/Persona) / Packing auditoria (B2B)"}).astype(object)
     r["Justificativa (se Allocated)"] = r["Justificativa (se Allocated)"].where(
         r["Justificativa (se Allocated)"].notna(), "Sem tarefa PICK/PACK ou PACK aberta")
-    return resultado({"Pick/Pack por order": r, "Tarefas abertas": t}, erros)
+    sem_tarefa = r.loc[r["Tarefa aberta (mais recente)"].isna(), "Order"].tolist()
+    ot = tenta(erros, "Order, OLPN e Task (RFCM / Held for CM)", lambda: packed.olpns_tarefas(conn, orders))
+    cm = packed.falta_cm(ot[ot["Order"].isin(sem_tarefa)]) if ot is not None else {}
+    r["Justificativa (se Allocated)"] = r["Order"].map(cm).fillna(r["Justificativa (se Allocated)"])
+    return resultado({"Pick/Pack por order": r, "Tarefas abertas": t,
+                      **({"Order, OLPN e Task": ot} if ot is not None else {})}, erros)
 
 
 def consulta_atividades(conn, orders):
@@ -263,7 +270,7 @@ CATALOGO = {
                                    "Marketplace: 2 etiquetas, Meli/Netshoes, NF e Danfe OK e parado há mais de 1 h.",
                     consulta_marketplace),
     "pickpack": ("Pick/Pack", "As tarefas PICK/PACK e PACK em aberto; a mais recente decide a justificativa do "
-                              "Allocated.", consulta_pickpack),
+                              "Allocated. Sem tarefa: RFCM (sem OLPN) ou Held for CM (OLPN sem tarefa).", consulta_pickpack),
     "atividades": ("Activity tracking", "O passo a passo do activity tracking dos últimos 7 dias e, por order, a "
                                         "última atividade e a última Criteria.", consulta_atividades),
     "cliente": ("Cliente", "Cliente, SLA e Canal de cada order (sql/cliente_order.sql), pelas regras da Consulta1 (B2B), "
